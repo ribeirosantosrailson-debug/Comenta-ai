@@ -132,18 +132,19 @@ export interface HomePanelProps {
   progress: number;
   confirmed: boolean;
   onPrepare: () => void;
+  onReadOfficial?: () => void;
   onResume?: () => void;
   shortcuts: HubItem[];
   recent?: HubItem[];
 }
-export function HomePanel({ weekLabel, meetingLabel, progress, confirmed, onPrepare, onResume, shortcuts, recent = [] }: HomePanelProps) {
+export function HomePanel({ weekLabel, meetingLabel, progress, confirmed, onPrepare, onReadOfficial, onResume, shortcuts, recent = [] }: HomePanelProps) {
   const date = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'full' }).format(new Date());
   const pct = Math.max(0, Math.min(100, Math.round(progress || 0)));
   return <section className="p-page p-home">
     <div className="p-page-heading"><span className="p-eyebrow">{date}</span><h1>Bem-vindo ao Comenta Aí</h1><p>Seu espaço de preparação e estudo pessoal.</p></div>
-    <StandardCard className="p-next"><div className="p-next-heading"><div className="p-icon-tile"><CalendarDays size={22} aria-hidden /></div><div><span className="p-eyebrow">Sua próxima reunião</span><h2>{confirmed ? meetingLabel || 'Preparação da reunião' : 'Programação não confirmada'}</h2>{confirmed && weekLabel && <p>{weekLabel}</p>}</div></div>
-      {confirmed ? <><div className="p-progress-label"><span>Progresso da preparação</span><strong>{pct}%</strong></div><div className="p-progress" role="progressbar" aria-label="Progresso da preparação" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}><i style={{ width: pct + '%' }}/></div></> : <p>Confirme a programação da semana com a fonte oficial para iniciar o estudo.</p>}
-      <PrimaryButton onClick={onPrepare}>{confirmed ? 'Continuar preparação' : 'Cadastrar ou confirmar reunião'}<ArrowRight size={19} aria-hidden/></PrimaryButton>
+    <StandardCard className="p-next"><div className="p-next-heading"><div className="p-icon-tile"><CalendarDays size={22} aria-hidden /></div><div><span className="p-eyebrow">Sua próxima reunião</span><h2>{confirmed ? meetingLabel || 'Preparação da reunião' : 'Programação oficial ao vivo'}</h2>{confirmed && weekLabel && <p>{weekLabel}</p>}</div></div>
+      {confirmed ? <><div className="p-progress-label"><span>Progresso da preparação</span><strong>{pct}%</strong></div><div className="p-progress" role="progressbar" aria-label="Progresso da preparação" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}><i style={{ width: pct + '%' }}/></div></> : <p>Abra a programação da semana na Biblioteca On-line. Confirme a organização pessoal ao preparar seus comentários.</p>}
+      {onReadOfficial&&<PrimaryButton onClick={onReadOfficial}>Ler programação oficial<ArrowRight size={19} aria-hidden/></PrimaryButton>}<SecondaryButton onClick={onPrepare}>{confirmed ? 'Continuar preparação' : 'Cadastrar ou confirmar reunião'}</SecondaryButton>
     </StandardCard>
     <SectionHeader title="Acesso rápido"/>
     <div className="p-shortcuts">{shortcuts.slice(0, 4).map(item => { const Icon = item.icon ?? BookOpen; return <button type="button" onClick={item.onClick} key={item.id} className="p-shortcut"><span className="p-icon-tile"><Icon size={21} aria-hidden /></span><strong>{item.title}</strong>{item.description && <small>{item.description}</small>}</button>; })}</div>

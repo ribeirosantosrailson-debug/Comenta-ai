@@ -31,7 +31,7 @@ def gallery():
                 path=a.out/f'{file}.png';page.screenshot(path=str(path))
                 screens.append((path,caption,sub))
             shot('01-inicio','Início','Próxima reunião e atalhos')
-            nav(page,'^Preparar$');shot('02-preparar','Preparar','Programação a confirmar')
+            nav(page,'^Preparar$');shot('02-preparar','Preparar','Programação e leitura oficial')
             nav(page,'^Pesquisar$');shot('03-pesquisar','Pesquisar','Ferramentas de estudo')
             nav(page,'^Biblioteca$');shot('04-biblioteca','Biblioteca','Organização pessoal offline')
             nav(page,'^Perfil$');shot('05-perfil','Perfil','Preferências e privacidade')

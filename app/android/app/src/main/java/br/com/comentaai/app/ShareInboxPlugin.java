@@ -84,6 +84,28 @@ public class ShareInboxPlugin extends Plugin {
         });
     }
 
+    /** Abre a página HTTPS no visor WebView separado, sem ponte com o app. */
+    @PluginMethod
+    public void abrirFonteInterna(PluginCall call) {
+        String url = call.getString("url");
+        if (!fonteOficial(url)) {
+            call.reject("Use somente links HTTPS oficiais de jw.org ou wol.jw.org.", "LINK_INVALIDO");
+            return;
+        }
+        Boolean escuro = call.getBoolean("escuro");
+        getActivity().runOnUiThread(() -> {
+            try {
+                Intent intent = new Intent(getActivity(), FonteOficialActivity.class);
+                intent.putExtra(FonteOficialActivity.EXTRA_URL, url);
+                if (escuro != null) intent.putExtra(FonteOficialActivity.EXTRA_DARK, escuro);
+                getActivity().startActivity(intent);
+                JSObject r = new JSObject(); r.put("modo", "interno"); call.resolve(r);
+            } catch (Exception e) {
+                call.reject("Não foi possível abrir o visor de fontes oficiais.", "VISOR_INDISPONIVEL");
+            }
+        });
+    }
+
     @PluginMethod
     public void abrirBiblioteca(PluginCall call) {
         getActivity().runOnUiThread(() -> {

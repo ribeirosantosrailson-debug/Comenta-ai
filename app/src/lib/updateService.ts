@@ -61,7 +61,7 @@ export const VERSION_JSON_URL =
   'https://koxaensqziukcgisreoy.supabase.co/storage/v1/object/public/app-releases/comenta-ai/version.json';
 
 /** Versão mostrada fora do Android (preview web). Manter em sincronia com o build.gradle. */
-export const FALLBACK_VERSION_NAME = '1.3.0';
+export const FALLBACK_VERSION_NAME = '1.3.1';
 
 const DISMISSED_KEY = 'comenta-ai:update-dismissed-version-code';
 

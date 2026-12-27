@@ -435,6 +435,12 @@ def meeting_registration_case(browser, url: str, failure=False):
     ctx.route("**/*",mock)
     page=ctx.new_page()
     initialize(page, seed=False)
+    # Exercise manual registration on an unseeded future week, independent of
+    # any bundled official metadata.
+    fixed = dt.datetime(2027, 2, 10, 15, tzinfo=dt.timezone.utc)
+    page.clock.set_fixed_time(fixed)
+    test_week = week_key(fixed.date())
+    next_week = week_key(fixed.date() + dt.timedelta(days=7))
     errs=[]
     page.on("pageerror",lambda exc:errs.append(str(exc)))
     try:
@@ -462,13 +468,13 @@ def meeting_registration_case(browser, url: str, failure=False):
             btn(page,r"^Salvar programação$").click()
             visible(page,r"quota simulada|armazenamento|não foi possível salvar")
             data=page.evaluate("JSON.parse(localStorage.getItem('comenta-ai-semanas-manuais-v2') || '{}')")
-            assert THIS not in data
+            assert test_week not in data
             assert not errs, errs
             return "falha de escrita informada, sem confirmação falsa"
         btn(page,r"^Salvar programação$").click()
         data=page.evaluate("JSON.parse(localStorage.getItem('comenta-ai-semanas-manuais-v2') || '{}')")
-        assert data[THIS]["confirmada"] is True
-        assert any(x["titulo"]==QUESTION for x in data[THIS]["meioSemana"])
+        assert data[test_week]["confirmada"] is True
+        assert any(x["titulo"]==QUESTION for x in data[test_week]["meioSemana"])
         page.reload(wait_until="networkidle")
         nav(page,r"^Preparar$|^Semana$")
         visible(page,re.escape(QUESTION))
@@ -476,8 +482,8 @@ def meeting_registration_case(browser, url: str, failure=False):
         if click_optional(page,r"^Próxima semana$"):
             page.wait_for_timeout(200)
             data2=page.evaluate("JSON.parse(localStorage.getItem('comenta-ai-semanas-manuais-v2') || '{}')")
-            assert data2[THIS]["confirmada"] is True
-            assert not data2.get(NEXT,{}).get("confirmada"),"Programação da semana anterior marcada como atual"
+            assert data2[test_week]["confirmada"] is True
+            assert not data2.get(next_week,{}).get("confirmada"),"Programação da semana anterior marcada como atual"
         assert not mock.official_attempts and not mock.provider_calls
         assert not errs, errs
         return "programação persistida sem rede"
@@ -1188,13 +1194,111 @@ def evidence_case(browser,url:str):
         return "citação literal aceita como apoio local; citação inventada para ID válido rejeitada"
     finally:ctx.close()
 
+def official_week_reader_case(browser,url:str):
+    """Fresh install with bundled metadata; exact intentional browser dispatch only."""
+    ctx=browser.new_context(viewport={"width":412,"height":915},locale="pt-BR",
+                            timezone_id="America/Sao_Paulo")
+    mock=MockTraffic(url);ctx.route("**/*",mock)
+    page=ctx.new_page();page.set_default_timeout(8_000);errors=[]
+    page.on("pageerror",lambda error:errors.append(str(error)))
+    # Capture the actual browser window.open arguments and forward to Chromium.
+    # The context intercepts the top-level navigations; no official page fetched.
+    page.add_init_script("""(() => {
+      window.__officialOpens=[];
+      const original=window.open.bind(window);
+      window.open=(url,target,features)=>{
+        window.__officialOpens.push({url:String(url),target,features});
+        return original(url,target,features);
+      };
+    })()""")
+    page.clock.set_fixed_time(dt.datetime(2026,12,27,15,tzinfo=dt.timezone.utc))
+    expected_prefix="https://wol.jw.org/pt/wol/meetings/r5/lp-t/"
+    def check_open(button_regex,expected):
+        before=len(mock.official_attempts)
+        # Navigation from intentional tap is intercepted, never opened over network.
+        with ctx.expect_page(timeout=8_000) as opened:
+            btn(page,button_regex).click()
+        child=opened.value
+        child.wait_for_timeout(200)
+        data=page.evaluate("window.__officialOpens.at(-1)")
+        assert data["url"]==expected,data
+        assert data["target"]=="_blank" and "noopener" in data["features"] and "noreferrer" in data["features"],data
+        child.close()
+        assert len(mock.official_attempts)==before+1,(mock.official_attempts,expected)
+        assert mock.official_attempts[-1]=="GET wol.jw.org"+urllib.parse.urlsplit(expected).path,mock.official_attempts
+    try:
+        page.goto(url,wait_until="networkidle")
+        visible(page,r"21/12/2026 a 27/12/2026")
+        expect(btn(page,r"^Continuar preparação$")).to_be_visible()
+        assert not mock.official_attempts
+        check_open(r"^Ler programação oficial$",expected_prefix+"2026/52")
+        nav(page,r"^Preparar$")
+        visible(page,r"Ezequiel 7[–-]8")
+        visible(page,r"Cântico 128")
+        visible(page,r"Com bons amigos")
+        check_open(r"^Ver programação oficial dentro do app$",expected_prefix+"2026/52")
+        btn(page,r"^Próxima semana$").click()
+        visible(page,r"28/12/2026 a 03/01/2027")
+        visible(page,r"Ezequiel 9[–-]10")
+        visible(page,r"Cântico 119")
+        visible(page,r"Tire tempo para o texto diário")
+        check_open(r"^Ver programação oficial dentro do app$",expected_prefix+"2026/53")
+        btn(page,r"^Estudo de A Sentinela$").click()
+        check_open(r"Ler A Sentinela na fonte oficial dentro do app","https://wol.jw.org/pt/wol/d/r5/lp-t/2026605")
+        nav(page,r"^Preparar$")
+        btn(page,r"^Esta semana$").click()
+        visible(page,r"21/12/2026 a 27/12/2026")
+        # Controlled rollover on returning to the foreground. No automatic network.
+        before=len(mock.official_attempts)
+        page.clock.set_fixed_time(dt.datetime(2026,12,28,3,1,tzinfo=dt.timezone.utc))
+        page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+        visible(page,r"28/12/2026 a 03/01/2027")
+        visible(page,r"Ezequiel 9[–-]10")
+        assert len(mock.official_attempts)==before
+        # Unknown future week gets its correct ISO URL, no invented programme.
+        page.clock.set_fixed_time(dt.datetime(2027,1,4,3,1,tzinfo=dt.timezone.utc))
+        page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+        visible(page,r"04/01/2027 a 10/01/2027")
+        visible(page,r"ainda não foi confirmada|confirme os dados locais")
+        assert not page.get_by_text("Tire tempo para o texto diário",exact=True).count()
+        check_open(r"^Ver programação oficial dentro do app$",expected_prefix+"2027/1")
+        # No publication data was persisted merely from the verified metadata.
+        assert page.evaluate("localStorage.getItem('comenta-ai-semanas-manuais-v2')") is None
+        assert mock.provider_calls==0 and not errors,errors
+        return "52/53, artigo exato, virada ISO e 2027/1; apenas aberturas por toque interceptadas"
+    finally:ctx.close()
+
+def weekly_manual_priority_case(browser,url:str):
+    """Never replace existing manual agenda with bundled metadata."""
+    ctx=browser.new_context(viewport={"width":412,"height":915},locale="pt-BR",
+                            timezone_id="America/Sao_Paulo")
+    mock=MockTraffic(url);ctx.route("**/*",mock)
+    page=ctx.new_page();page.set_default_timeout(8_000)
+    page.clock.set_fixed_time(dt.datetime(2026,12,27,15,tzinfo=dt.timezone.utc))
+    manual=week_fixture("2026-52","Agenda local fictícia preservada")
+    manual["notas"]=NOTE
+    initialize(page,data_override={"comenta-ai-semanas-manuais-v2":json.dumps({"2026-52":manual},ensure_ascii=False)})
+    try:
+        page.goto(url,wait_until="networkidle")
+        visible(page,r"Agenda local fictícia preservada")
+        nav(page,r"^Preparar$")
+        visible(page,re.escape(QUESTION))
+        assert not page.get_by_text(re.compile(r"Ezequiel 7[–-]8")).count()
+        btn(page,r"^Atualizar$").click()
+        visible(page,r"Agenda local fictícia preservada")
+        stored=page.evaluate("JSON.parse(localStorage.getItem('comenta-ai-semanas-manuais-v2'))")
+        assert stored["2026-52"]==manual
+        assert not mock.official_attempts and not mock.provider_calls
+        return "programação local confirmada preservada, sem substituição pelo seed"
+    finally:ctx.close()
+
 def run():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--url", help="URL de Vite já iniciado; padrão inicia preview em localhost.")
     ap.add_argument("--port", type=int, default=4197)
     ap.add_argument("--dev", action="store_true", help="Servidor Vite em vez de dist/preview")
     ap.add_argument("--version", choices=["baseline", "integrated"], default="integrated")
-    ap.add_argument("--suite", choices=["smoke", "ai", "meeting", "style", "gems", "library", "meeting-mode", "assistant", "speech", "voice", "connections", "image", "theme", "full-backup", "malformed", "evidence", "media-backup", "all"], default="all")
+    ap.add_argument("--suite", choices=["smoke", "ai", "meeting", "style", "gems", "library", "meeting-mode", "assistant", "speech", "voice", "connections", "image", "theme", "full-backup", "malformed", "evidence", "weekly-reader", "media-backup", "all"], default="all")
     ap.add_argument("--screenshots", type=pathlib.Path, help="Diretório para capturas de teste (ficção).")
     ap.add_argument("--chromium", default=os.environ.get("CHROMIUM_BIN") or shutil.which("chromium") or shutil.which("google-chrome"))
     args = ap.parse_args()
@@ -1257,6 +1361,9 @@ def run():
                 case("Backup com extras aninhados inválidos",lambda:malformed_extras_case(browser,url))
             if args.version == "integrated" and args.suite in ("evidence", "all"):
                 case("Validação de citação e identificador",lambda:evidence_case(browser,url))
+            if args.version == "integrated" and args.suite in ("weekly-reader", "all"):
+                case("Programação oficial 52/53, leitor web e virada de semana",lambda:official_week_reader_case(browser,url))
+                case("Programação manual anterior preservada",lambda:weekly_manual_priority_case(browser,url))
             browser.close()
     finally:
         if proc:

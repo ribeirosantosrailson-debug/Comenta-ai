@@ -41,6 +41,7 @@ CHROMIUM_BIN=/tmp/chromium python3 -u tests/browser_smoke.py --version integrate
 - `--suite full-backup`: download e importação completos; migração de chave web para AES-GCM não exportável no IndexedDB, persistência segura após recarregar.
 - `--suite malformed`: rejeição de extras aninhados malformados, preservando registros.
 - `--suite evidence`: citação literal exata fornecida pelo usuário aceita apenas como apoio local; citação inventada rejeitada mesmo usando ID válido.
+- `--suite weekly-reader`: metadados confirmados 2026-52/53 em perfil novo, links exatos da programação e Sentinela, abertura intencional do leitor web interceptada, virada de semana em primeiro plano (inclusive ano ISO), semana futura sem conteúdo inventado, prioridade e preservação dos dados manuais existentes.
 - `--suite media-backup`: arquivo de imagem inválido e backup JSON corrompido.
 - `--suite ai`: geração e salvamento de comentário, recarregamento e
   persistência, credencial rejeitada, limite de requisições, API fora do ar,
@@ -53,7 +54,9 @@ CHROMIUM_BIN=/tmp/chromium python3 -u tests/browser_smoke.py --version integrate
 - `--port`: usa porta específica ao iniciar Vite; padrão 4197.
 
 Em modo `integrated` qualquer tentativa de obtenção automática de páginas em
-jw.org / wol.jw.org faz o teste falhar. URLs externas não reconhecidas também
+jw.org / wol.jw.org faz o teste falhar. O teste do leitor oficial intercepta e
+confirma apenas a navegação explicitamente acionada pelo usuário em nova aba;
+a rede continua bloqueada e nenhum texto oficial é baixado. URLs externas não reconhecidas também
 são bloqueadas, mesmo em modo baseline. Em modo offline não é permitida nenhuma
 chamada de IA durante a consulta à biblioteca.
 
@@ -70,6 +73,12 @@ cenários antes da rodada de refinamento, incluindo as dez etapas. No build de
 produção 1.3.0 (`npm run build`, Vite preview), a suíte completa passou 28/28
 cenários; o caso adicional de citação exata/inventada também passou no mesmo
 build (29/29 ao todo). Nenhuma leitura automática de publicação foi tentada.
+
+No build de produção 1.3.1, os mesmos casos e os dois novos cenários de
+programação semanal/leitor oficial passaram: 31/31. Foram testadas cinco
+aberturas de links oficiais por clique, interceptadas e sem transferência
+de conteúdo; virada de 2026-52 para 2026-53 e 2027-01 em data controlada;
+e a precedência da programação local existente sobre os metadados iniciais.
 
 ### Capturas reais
 

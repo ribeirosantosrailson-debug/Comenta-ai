@@ -18,6 +18,10 @@ public class SecurityPoliciesTest {
     @Test public void sourceOnlyOfficialHttps() {
         assertTrue(ShareInboxPlugin.fonteOficial("https://www.jw.org/pt/"));
         assertTrue(ShareInboxPlugin.fonteOficial("https://wol.jw.org/pt/"));
+        assertTrue(ShareInboxPlugin.fonteOficial("https://wol.jw.org/pt/wol/meetings/r5/lp-t/2026/52"));
+        assertFalse(ShareInboxPlugin.fonteOficial("file:///sdcard/documento.html"));
+        assertFalse(ShareInboxPlugin.fonteOficial("javascript:alert(1)"));
+        assertFalse(ShareInboxPlugin.fonteOficial("https://wol.jw.org.evil.example/pt/"));
         assertFalse(ShareInboxPlugin.fonteOficial("https://jw.org.evil.example/pt/"));
         assertFalse(ShareInboxPlugin.fonteOficial("https://www.jw.org@evil.example/pt/"));
         assertFalse(ShareInboxPlugin.fonteOficial("http://wol.jw.org/pt/"));

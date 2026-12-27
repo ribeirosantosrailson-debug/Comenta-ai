@@ -5,7 +5,7 @@ import {existsSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 registerHooks({resolve(spec,ctx,next){try{return next(spec,ctx)}catch(e){if(spec.startsWith('.')&&ctx.parentURL){const u=new URL(spec+'.ts',ctx.parentURL);if(existsSync(fileURLToPath(u)))return {url:u.href,shortCircuit:true}}throw e}}});
 const {conferirFidelidade,gerarTresNoAparelho,linkOficialValido}=await import('../src/lib/nucleo.ts');
-const {chaveSemana,semanaVazia,salvarSemanaCache,obterSemana}=await import('../src/lib/semanaAuto.ts');
+const {chaveSemana,semanaVazia,salvarSemanaCache,obterSemana,urlProgramacaoOficial}=await import('../src/lib/semanaAuto.ts');
 const {validateStudy,LIMIT}=await import('../src/lib/studyEngine.ts');
 const {importarBackup,exportarBackup,restaurarBackupDados}=await import('../src/lib/backup.ts');
 const {gravarPreparacao,lerPreparacao}=await import('../src/lib/storage.ts');
@@ -30,7 +30,8 @@ test('ISO virada do ano, semana manual e progresso não contaminam outras semana
  const s=semanaVazia(new Date(2026,11,27));salvarSemanaCache({...s,leitura:'referência manual',confirmada:true});
  const h=async()=>{throw Error('nenhuma extração permitida')};
  assert.equal((await obterSemana(h,0,new Date(2026,11,27))).semana.leitura,'referência manual');
- assert.equal((await obterSemana(h,1,new Date(2026,11,27))).semana.confirmada,false);
+ const next=(await obterSemana(h,1,new Date(2026,11,27))).semana;assert.equal(next.confirmada,true);assert.equal(next.leitura,'Ezequiel 9–10');assert.equal(next.fonteUrl,'https://wol.jw.org/pt/wol/meetings/r5/lp-t/2026/53');
+ assert.equal((await obterSemana(h,2,new Date(2026,11,27))).semana.confirmada,false);assert.equal(urlProgramacaoOficial('2027-01'),'https://wol.jw.org/pt/wol/meetings/r5/lp-t/2027/1');assert.throws(()=>urlProgramacaoOficial('2027-00'));
  gravarPreparacao({semanaChave:s.chave,itens:[],atualizadoEm:'2026-12-27T00:00:00Z'});
  gravarPreparacao({semanaChave:'2026-53',itens:[],atualizadoEm:'2026-12-28T00:00:00Z'});
  assert.equal(lerPreparacao(s.chave).semanaChave,s.chave);

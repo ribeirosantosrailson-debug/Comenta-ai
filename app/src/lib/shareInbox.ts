@@ -1,8 +1,9 @@
 import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
-export type ModoFonte = 'jw-library' | 'seletor' | 'ajuda' | 'navegador';
+export type ModoFonte = 'jw-library' | 'seletor' | 'ajuda' | 'navegador' | 'interno';
 interface ShareInboxNative {
   abrirFonte(options:{url:string;preferirJwLibrary:boolean}):Promise<{modo:ModoFonte}>;
   abrirBiblioteca():Promise<{modo:ModoFonte}>;
+  abrirFonteInterna(options:{url:string;escuro?:boolean}):Promise<{modo:ModoFonte}>;
   consumir(): Promise<{texto: string}>;
   addListener(eventName:'disponivel', listener:() => void):Promise<PluginListenerHandle>;
 }
@@ -41,4 +42,18 @@ export async function abrirJwLibrary():Promise<ModoFonte> {
   if (Capacitor.isNativePlatform()) return (await ShareInbox.abrirBiblioteca()).modo;
   window.open('https://www.jw.org/pt/ajuda-online/jw-library/','_blank','noopener,noreferrer');
   return 'ajuda';
+}
+
+/** Android: documento original no visor interno isolado, sem cópia ou extração.
+ * No navegador, abre a URL oficial diretamente em outra aba. */
+export async function abrirFonteInterna(url:string):Promise<ModoFonte> {
+  if (!linkFonteOficial(url)) throw Error('Use somente links HTTPS oficiais de jw.org ou wol.jw.org.');
+  const oficial=new URL(url).href;
+  if (Capacitor.isNativePlatform()) {
+    const tema=document.documentElement.dataset.theme;
+    const escuro=tema==='dark'?true:tema==='light'?false:undefined;
+    return (await ShareInbox.abrirFonteInterna({url:oficial,escuro})).modo;
+  }
+  window.open(oficial,'_blank','noopener,noreferrer');
+  return 'navegador';
 }
