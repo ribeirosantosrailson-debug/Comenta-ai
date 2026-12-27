@@ -73,8 +73,8 @@ export function httpDoAparelho(): HttpFn {
 }
 
 function chaveResultado(prefixo: string, pedido: PedidoGerar): string {
-  return `${prefixo}:${hashTexto(
-    [pedido.modo, pedido.tema, pedido.link ?? '', pedido.contexto ?? '', pedido.ideiaFalada ?? ''].join('|'),
+  return `v2:${prefixo}:${hashTexto(
+    [pedido.modo, pedido.tema, pedido.link ?? '', pedido.contexto ?? '', pedido.ideiaFalada ?? '', pedido.estilo ?? '', JSON.stringify(pedido.anteriores ?? [])].join('|'),
   )}`;
 }
 
@@ -99,10 +99,10 @@ export async function gerarTresComentarios(
   const chave = chaveResultado('tres', pedido);
   if (cacheavel) {
     const emCache = lerCache<ResultadoTres>(chave, VALIDADE_RESULTADO_MS);
-    if (emCache?.comentarios?.length) return { ...emCache, doCache: true };
+    if (emCache?.comentarios?.length===3) return { ...emCache, doCache: true };
   }
   const r = await gerarTresNoAparelho(httpDoAparelho(), chaves, pedido, evitar);
-  if (cacheavel) gravarCache(chave, r);
+  if (cacheavel && r.comentarios.length===3) gravarCache(chave, r);
   return r;
 }
 

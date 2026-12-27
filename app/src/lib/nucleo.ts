@@ -23,15 +23,7 @@ export interface CacheHooks {
   ler: (chave: string) => unknown | null;
   gravar: (chave: string, valor: unknown) => void;
 }
-let cacheHooks: CacheHooks | null = null;
-export function definirCache(hooks: CacheHooks | null): void {
-  cacheHooks = hooks;
-}
-function hashSimples(s: string): string {
-  let h = 5381;
-  for (let i = 0; i < s.length; i += 1) h = ((h << 5) + h + s.charCodeAt(i)) >>> 0;
-  return h.toString(36);
-}
+export function definirCache(_hooks: CacheHooks | null): void { /* mantido para compatibilidade */ }
 
 export type Provedor = 'gemini' | 'openrouter';
 
@@ -99,7 +91,7 @@ export function linkOficialValido(link: string): boolean {
     const u = new URL(link.trim());
     const host = u.hostname.toLowerCase();
     return (
-      u.protocol === 'https:' &&
+      u.protocol === 'https:' && !u.username && !u.password && !u.port &&
       (host === 'jw.org' || host === 'www.jw.org' || host === 'wol.jw.org')
     );
   } catch {
@@ -107,144 +99,20 @@ export function linkOficialValido(link: string): boolean {
   }
 }
 
-function hostOficial(host: string): boolean {
-  const h = host.toLowerCase();
-  return h === 'jw.org' || h === 'www.jw.org' || h === 'wol.jw.org';
+// A fonte é consultada pelo usuário no navegador/JW Library. Nenhuma extração automatizada.
+async function buscarPagina(_http: HttpFn, url: string, _limite: number): Promise<FonteInterna | null> {
+  return linkOficialValido(url) ? { titulo: 'Link oficial informado pelo usuário (conteúdo não consultado)', url } : null;
 }
-
-function limparHtml(html: string): string {
-  return html
-    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
-    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
-    .replace(/<[^>]+>/g, ' ')
-    .replace(/&nbsp;/g, ' ')
-    .replace(/&amp;/g, '&')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;|&apos;/g, "'")
-    .replace(/&mdash;/g, '—')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
-function tituloDaPagina(html: string): string {
-  const og = html.match(/<meta[^>]+property="og:title"[^>]+content="([^"]+)"/i);
-  if (og) return limparHtml(og[1]).slice(0, 160);
-  const t = html.match(/<title[^>]*>([^<]+)<\/title>/i);
-  return t
-    ? limparHtml(t[1]).replace(/\s*[|—-]\s*(JW\.ORG|BIBLIOTECA ON-LINE).*$/i, '').slice(0, 160)
-    : 'Fonte oficial';
-}
-
-async function buscarPagina(http: HttpFn, url: string, limite: number): Promise<FonteInterna | null> {
-  const chaveCache = `pagina:${hashSimples(url)}:${limite}`;
-  const emCache = cacheHooks?.ler(chaveCache) as FonteInterna | null;
-  if (emCache && emCache.url) return emCache;
-  try {
-    const resp = await http(url, {
-      metodo: 'GET',
-      cabecalhos: { 'User-Agent': 'Mozilla/5.0 (compatible; ComentaAi/1.0; uso pessoal)' },
-      timeoutMs: 15000,
-    });
-    if (resp.status < 200 || resp.status >= 300) return null;
-    if (resp.urlFinal && !hostOficial(new URL(resp.urlFinal).hostname)) return null;
-    const html = resp.texto.slice(0, 600000);
-    const texto = limparHtml(html);
-    if (texto.length < 120) return null;
-    const fonte = { titulo: tituloDaPagina(html), url: resp.urlFinal || url, trecho: texto.slice(0, limite) };
-    cacheHooks?.gravar(chaveCache, fonte);
-    return fonte;
-  } catch {
-    return null;
-  }
-}
-
-const MESES = new Set([
-  'janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho',
-  'agosto', 'setembro', 'outubro', 'novembro', 'dezembro',
-]);
-
-const PALAVRAS_VAZIAS = new Set([
-  'a', 'o', 'e', 'de', 'da', 'do', 'das', 'dos', 'em', 'no', 'na', 'nos', 'nas',
-  'um', 'uma', 'que', 'para', 'com', 'por', 'se', 'ao', 'à', 'os', 'as', 'é',
-  'como', 'quando', 'sobre', 'mais', 'muito', 'também', 'seu', 'sua', 'seus',
-  'suas', 'ele', 'ela', 'nós', 'você', 'isso', 'esse', 'essa', 'este', 'esta',
-]);
-
-// A busca da Biblioteca On-line é sensível a frase longa: reduz o assunto
-// às palavras principais e tenta consultas cada vez mais curtas.
-function consultasCandidatas(assunto: string): string[] {
-  const palavras = assunto
-    .toLowerCase()
-    .replace(/[^\p{L}\s]/gu, ' ')
-    .split(/\s+/)
-    .filter((p) => p.length > 2 && !PALAVRAS_VAZIAS.has(p));
-  const unicas = [...new Set(palavras)];
-  const consultas: string[] = [];
-  for (const n of [5, 4, 3]) {
-    if (unicas.length >= n) consultas.push(unicas.slice(0, n).join(' '));
-  }
-  if (consultas.length === 0 && unicas.length > 0) consultas.push(unicas.join(' '));
-  return consultas;
-}
-
-async function pesquisarFontes(http: HttpFn, assunto: string): Promise<FonteInterna[]> {
-  const chaveCache = `pesquisa:${hashSimples(normalizarConsulta(assunto))}`;
-  const emCache = cacheHooks?.ler(chaveCache) as FonteInterna[] | null;
-  if (Array.isArray(emCache) && emCache.length > 0) return emCache;
-  for (const q of consultasCandidatas(assunto)) {
-    const fontes = await pesquisarUmaConsulta(http, q);
-    if (fontes.length > 0) {
-      cacheHooks?.gravar(chaveCache, fontes);
-      return fontes;
-    }
-  }
-  return [];
-}
-
-function normalizarConsulta(s: string): string {
-  return s.toLowerCase().replace(/\s+/g, ' ').trim().slice(0, 300);
-}
-
-async function pesquisarUmaConsulta(http: HttpFn, q: string): Promise<FonteInterna[]> {
-  try {
-    const resp = await http(`https://wol.jw.org/pt/wol/s/r5/lp-t?q=${encodeURIComponent(q)}`, {
-      metodo: 'GET',
-      cabecalhos: { 'User-Agent': 'Mozilla/5.0 (compatible; ComentaAi/1.0; uso pessoal)' },
-      timeoutMs: 15000,
-    });
-    if (resp.status < 200 || resp.status >= 300) return [];
-    const html = resp.texto;
-    const vistos = new Set<string>();
-    const candidatos: FonteInterna[] = [];
-    const re = /href="(\/pt\/wol\/d\/[^"?]+)(?:\?[^"]*)?"[^>]*>([\s\S]*?)<\/a>/g;
-    let m: RegExpExecArray | null;
-    while ((m = re.exec(html)) !== null && candidatos.length < 8) {
-      const caminho = m[1];
-      const titulo = limparHtml(m[2]);
-      if (vistos.has(caminho)) continue;
-      if (titulo.length < 12 || MESES.has(titulo.toLowerCase())) continue;
-      vistos.add(caminho);
-      candidatos.push({ titulo: titulo.slice(0, 160), url: `https://wol.jw.org${caminho}` });
-    }
-    const paginas = await Promise.all(
-      candidatos.slice(0, 3).map((c) => buscarPagina(http, c.url, 3000)),
-    );
-    const fontes: FonteInterna[] = paginas.map((pagina, i) => pagina ?? candidatos[i]);
-    for (const c of candidatos.slice(3, 5)) fontes.push(c);
-    return fontes;
-  } catch {
-    return [];
-  }
-}
+async function pesquisarFontes(_http: HttpFn, _assunto: string): Promise<FonteInterna[]> { return []; }
 
 const SISTEMA = `Você prepara comentários para reuniões das Testemunhas de Jeová, em português brasileiro simples e direto, na primeira pessoa.
 
 REGRAS INEGOCIÁVEIS:
 - Os comentários são SEMPRE baseados nas crenças das Testemunhas de Jeová. Nunca mude, nunca misture ensinos de outras religiões (nada de Trindade, alma imortal, inferno de fogo, etc.).
 - Use somente o material fornecido pelo usuário e as fontes oficiais fornecidas (jw.org / Biblioteca On-line da Torre de Vigia). Não invente citações, não coloque entre aspas palavras sem apoio, não afirme nada sem apoio nesse material.
-- Textos bíblicos: cite só livro, capítulo e versículo que apareçam no material/fontes ou que sustentem diretamente o ponto, sem inventar a redação do versículo.
+- Textos bíblicos: cite só livro, capítulo e versículo que apareçam no material/fontes e que tenham sido fornecidos explicitamente pelo usuário, sem inventar a redação do versículo.
 - Use a terminologia das Testemunhas de Jeová: Jeová, reunião, congregação, irmãos, estudo, ministério.
-- Nunca mencione "o material", "as fontes" ou "o texto fornecido" dentro do comentário falado.
+- Não use conhecimento de memória como fonte. Quando só houver um título ou tema, faça perguntas de estudo e assinale que falta evidência. Links sem trechos não comprovam conteúdo. Nunca mencione "o material", "as fontes" ou "o texto fornecido" dentro do comentário falado.
 - Comentário profundo, bem pesquisado e pensado: resposta direta → raciocínio bíblico com texto de apoio → ligação com uma qualidade/motivo de Jeová ou exemplo bíblico → aplicação pessoal → conclusão curta. Profundo não é longo, e nada de frase bonita vazia nem repetir o parágrafo com outras palavras.
 
 TAMANHOS (conte as palavras):
@@ -271,7 +139,7 @@ function montarMensagemUsuario(pedido: PedidoGerar, fontes: FonteInterna[]): str
   if (pedido.tema) partes.push(`ASSUNTO / MATERIAL COLADO PELO USUÁRIO:\n${pedido.tema.slice(0, 6000)}`);
   if (fontes.length > 0) {
     partes.push(
-      'FONTES OFICIAIS ENCONTRADAS (jw.org / Biblioteca On-line):\n' +
+      'LINKS OFICIAIS INFORMADOS, NÃO LIDOS AUTOMATICAMENTE:\n' +
         fontes
           .map(
             (f, i) =>
@@ -421,7 +289,7 @@ export function conferirFidelidade(
     }
   }
   const unicos = [...new Set(alertas)];
-  if (fontesUsadas.length > 0) {
+  if (fontesUsadas.length > 0 && fontesFornecidas.some(f => f.trecho && fontesUsadas.some(x=>x.url===f.url)) && unicos.length === 0) {
     return {
       estado: 'com-fontes',
       rotulo: `Conferido com ${fontesUsadas.length} fonte(s) oficial(is) do jw.org / Biblioteca On-line`,
@@ -431,13 +299,13 @@ export function conferirFidelidade(
   if (materialUsuario.trim().length >= 40) {
     return {
       estado: 'so-material',
-      rotulo: 'Gerado só a partir do material que você colou — sem fonte oficial nesta vez',
+      rotulo: 'Sugestão baseada no material fornecido por você, sem verificação independente. Consulte a fonte.',
       alertas: unicos,
     };
   }
   return {
     estado: 'sem-apoio',
-    rotulo: 'Sem fonte oficial e sem material colado nesta geração — confira com o estudo antes de comentar',
+    rotulo: 'Sem apoio confirmado nesta geração — confira a fonte antes de usar.',
     alertas: unicos,
   };
 }
@@ -467,6 +335,7 @@ async function chamarGemini(
   sistema: string = SISTEMA,
 ): Promise<string> {
   const parts: unknown[] = [{ text: mensagem }];
+  if (pedido.audioBase64) parts.push({ inlineData: { mimeType: pedido.audioTipo || 'audio/mp4', data: pedido.audioBase64 } });
   if (pedido.modo === 'imagem' && pedido.imagemBase64) {
     parts.push({
       inlineData: { mimeType: pedido.imagemTipo || 'image/jpeg', data: pedido.imagemBase64 },
@@ -577,7 +446,7 @@ function montarTentativas(http: HttpFn, chaves: Chaves, pedido: PedidoGerar, sis
       chamar: (m) => chamarGemini(http, chaves.gemini.trim(), pedido, m, sistema),
     });
   }
-  if (chaves.openrouter.trim()) {
+  if (chaves.openrouter.trim() && !pedido.audioBase64) {
     const modelos = pedido.modo === 'imagem' ? MODELOS_VISAO : MODELOS_TEXTO;
     for (const modelo of modelos) {
       porProvedor.openrouter.push({
@@ -644,7 +513,7 @@ export async function gerarNoAparelho(
     avisoFontes =
       'A pesquisa nas fontes oficiais não retornou resultados desta vez; o comentário foi gerado só a partir do material que você colou.';
   } else if (fontes.length > 0 && !avisoFontes) {
-    avisoFontes = 'Fontes oficiais pesquisadas no jw.org / Biblioteca On-line. Toque numa fonte para conferir.';
+    avisoFontes = 'Link oficial fornecido pelo usuário. O conteúdo não foi consultado automaticamente; abra para conferir.';
   }
 
   const mensagem = montarMensagemUsuario(pedido, fontes);
@@ -670,6 +539,7 @@ export async function gerarNoAparelho(
           fontes,
           `${pedido.tema} ${pedido.ideiaFalada ?? ''}`,
         );
+        resultado.base.textos = resultado.base.textos.filter(t => normalizarTexto(pedido.tema + " " + (pedido.contexto ?? "")).includes(normalizarTexto(t)));
         return { ...resultado, avisoFontes, modelo: tentativa.modelo, conferencia };
       }
       ultimoErro = new ErroGeracao(
@@ -703,7 +573,7 @@ REGRAS INEGOCIÁVEIS:
 - As joias são SEMPRE baseadas nas crenças das Testemunhas de Jeová. Nunca mude, nunca misture ensinos de outras religiões (nada de Trindade, alma imortal, inferno de fogo, etc.).
 - Use somente a leitura da semana indicada, o material do usuário e as fontes oficiais fornecidas (jw.org / Biblioteca On-line da Torre de Vigia). Não invente citações, não coloque entre aspas palavras sem apoio, não afirme nada sem apoio nesse material. Não invente a redação de versículos.
 - Use a terminologia das Testemunhas de Jeová: Jeová, reunião, congregação, irmãos, estudo, ministério.
-- Nunca mencione "o material", "as fontes" ou "o texto fornecido" dentro do comentário falado.
+- Não use conhecimento de memória como fonte. Quando só houver um título ou tema, faça perguntas de estudo e assinale que falta evidência. Links sem trechos não comprovam conteúdo. Nunca mencione "o material", "as fontes" ou "o texto fornecido" dentro do comentário falado.
 
 CADA JOIA:
 - Nasce de UM versículo da leitura da semana indicada (livro e capítulos informados na tarefa).
@@ -800,6 +670,7 @@ export async function gerarJoiasNoAparelho(
   }
   const quantidade = Math.min(10, Math.max(1, Math.round(pedido.quantidade) || 6));
   const leitura = (pedido.leitura || '').slice(0, 80);
+  if(!pedido.extra?.trim())throw new ErroGeracao('geral','Informe a referência e uma anotação ou trecho selecionado da leitura. O app não consulta automaticamente a publicação.');
 
   // Pesquisa somente nas fontes oficiais, sobre a leitura da semana.
   // A busca da Biblioteca On-line rende melhor com o livro + palavras do
@@ -808,7 +679,7 @@ export async function gerarJoiasNoAparelho(
   const fontes = await pesquisarFontes(http, pedido.extra?.trim() ? `${livro} ${pedido.extra.trim()}` : livro);
   const avisoFontes =
     fontes.length > 0
-      ? 'Fontes oficiais pesquisadas no jw.org / Biblioteca On-line. Toque numa fonte para conferir.'
+      ? 'Link oficial fornecido pelo usuário. O conteúdo não foi consultado automaticamente; abra para conferir.'
       : 'A pesquisa nas fontes oficiais não retornou resultados desta vez; as joias foram geradas só a partir da leitura da semana.';
 
   const partes: string[] = [
@@ -821,7 +692,7 @@ export async function gerarJoiasNoAparelho(
   }
   if (fontes.length > 0) {
     partes.push(
-      'FONTES OFICIAIS ENCONTRADAS (jw.org / Biblioteca On-line):\n' +
+      'LINKS OFICIAIS INFORMADOS, NÃO LIDOS AUTOMATICAMENTE:\n' +
         fontes
           .map(
             (f, i) =>
@@ -857,14 +728,14 @@ export async function gerarJoiasNoAparelho(
   for (const tentativa of tentativas) {
     try {
       const texto = await tentativa.chamar(mensagem);
-      let joias = validarJoias(extrairJson(texto), fontes, leitura, quantidade);
+      let joias = validarJoias(extrairJson(texto), fontes, leitura, quantidade).filter(j=>normalizarTexto(pedido.extra||'').includes(normalizarTexto(j.versiculo)));
       if (joias.length < quantidade) {
         // Uma segunda tentativa pedindo a lista completa no formato certo.
         const correcao =
           mensagem +
           `\n\nA resposta anterior trouxe ${joias.length} joia(s) válida(s) de ${quantidade} pedidas, ou veio fora do formato/tamanho. Responda de novo SOMENTE com o JSON válido, com exatamente ${quantidade} joias distintas, cada comentário com 60 a 80 palavras.`;
         const texto2 = await tentativa.chamar(correcao);
-        const joias2 = validarJoias(extrairJson(texto2), fontes, leitura, quantidade);
+        const joias2 = validarJoias(extrairJson(texto2), fontes, leitura, quantidade).filter(j=>normalizarTexto(pedido.extra||'').includes(normalizarTexto(j.versiculo)));
         if (joias2.length > joias.length) joias = joias2;
       }
       if (joias.length >= quantidade) {
@@ -912,7 +783,7 @@ REGRAS INEGOCIÁVEIS:
 - Os comentários são SEMPRE baseados nas crenças das Testemunhas de Jeová. Nunca mude, nunca misture ensinos de outras religiões (nada de Trindade, alma imortal, inferno de fogo, etc.).
 - Use somente o material fornecido pelo usuário e as fontes oficiais fornecidas (jw.org / Biblioteca On-line da Torre de Vigia). Não invente citações, não coloque entre aspas palavras sem apoio, não afirme nada sem apoio nesse material. Não invente a redação de versículos.
 - Terminologia das Testemunhas de Jeová: Jeová, reunião, congregação, irmãos, estudo, ministério.
-- Nunca mencione "o material", "as fontes" ou "o texto fornecido" dentro do comentário falado.
+- Não use conhecimento de memória como fonte. Quando só houver um título ou tema, faça perguntas de estudo e assinale que falta evidência. Links sem trechos não comprovam conteúdo. Nunca mencione "o material", "as fontes" ou "o texto fornecido" dentro do comentário falado.
 - SEGUNDA CONFERÊNCIA antes de responder: remova qualquer afirmação sem apoio no material/fontes.
 
 Gere TRÊS comentários DIFERENTES sobre a mesma pergunta/parágrafo, cada um com ideia central, texto de apoio e aplicação próprios (não são o mesmo comentário em tamanhos diferentes):
@@ -965,7 +836,7 @@ export async function gerarTresNoAparelho(
     avisoFontes =
       'A pesquisa nas fontes oficiais não retornou resultados desta vez; os comentários foram gerados só a partir do material que você colou.';
   } else if (fontes.length > 0 && !avisoFontes) {
-    avisoFontes = 'Fontes oficiais pesquisadas no jw.org / Biblioteca On-line. Toque numa fonte para conferir.';
+    avisoFontes = 'Link oficial fornecido pelo usuário. O conteúdo não foi consultado automaticamente; abra para conferir.';
   }
 
   const partes: string[] = [];
@@ -973,7 +844,7 @@ export async function gerarTresNoAparelho(
   if (pedido.tema) partes.push(`PARÁGRAFO / PERGUNTA / ASSUNTO:\n${pedido.tema}`);
   if (fontes.length > 0) {
     partes.push(
-      'FONTES OFICIAIS ENCONTRADAS (jw.org / Biblioteca On-line):\n' +
+      'LINKS OFICIAIS INFORMADOS, NÃO LIDOS AUTOMATICAMENTE:\n' +
         fontes
           .map((f, i) => `[${i + 1}] ${f.titulo}\nURL: ${f.url}` + (f.trecho ? `\nTrecho: ${f.trecho}` : ''))
           .join('\n\n'),
@@ -1007,6 +878,7 @@ export async function gerarTresNoAparelho(
   for (const tentativa of tentativas) {
     try {
       let bruto = extrairJson(await tentativa.chamar(mensagem));
+      const primeiroBruto = bruto;
       let comentarios = validarTres(bruto, limites);
       if (comentarios.length < 3) {
         const correcao =
@@ -1015,9 +887,11 @@ export async function gerarTresNoAparelho(
         bruto = extrairJson(await tentativa.chamar(correcao));
         const segunda = validarTres(bruto, limites);
         if (segunda.length > comentarios.length) comentarios = segunda;
+        else bruto = primeiroBruto;
       }
       if (comentarios.length > 0) {
         const base = extrairBase(bruto, fontes);
+        base.textos = base.textos.filter(t => normalizarTexto(pedido.tema + " " + (pedido.contexto ?? "")).includes(normalizarTexto(t)));
         const conferencia = conferirFidelidade(
           comentarios.map((c) => c.texto),
           base.fontes,
@@ -1089,4 +963,22 @@ function extrairBase(
       ? (baseBruta.pontos as unknown[]).filter((t): t is string => typeof t === 'string').slice(0, 6)
       : [],
   };
+}
+
+// Structured output shares all existing transport, provider preference, error handling,
+// timeout and fallback. Only locally supplied evidence is admitted.
+export async function gerarEstruturado(http: HttpFn, chaves: Chaves, pedido: PedidoGerar, sistema: string, mensagem: string, validarResposta: (v: Record<string, unknown> | null)=>boolean): Promise<Record<string, unknown>> {
+  if (!temChave(chaves)) throw new ErroGeracao('sem-chave','Configure sua chave de IA no Perfil.');
+  const tentativas = montarTentativas(http,chaves,pedido,sistema);
+  if (!tentativas.length) throw new ErroGeracao('sem-chave','Este formato precisa de uma chave Gemini configurada.');
+  let ultimo: Error = new ErroGeracao('geral','Resposta fora do formato esperado.');
+  for (const tentativa of tentativas) {
+    try {
+      for (let n=0;n<2;n++) {
+        const bruto=extrairJson(await tentativa.chamar(mensagem + (n ? '\nResponda novamente apenas JSON válido, no formato solicitado.' : '')));
+        if (bruto && validarResposta(bruto)) return bruto;
+      }
+    } catch (e) { ultimo=e instanceof Error ? e : ultimo; if(e instanceof ErroGeracao && e.codigo==='sem-internet') throw e; }
+  }
+  throw ultimo;
 }

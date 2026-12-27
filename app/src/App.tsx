@@ -1,10 +1,25 @@
+import { AppHeader,BottomNavigation,HomePanel,Hub,ThemeSelector,type PremiumArea } from './premium';
+import { Compass,Network,LibraryBig,BookOpenCheck,UserRound } from 'lucide-react';
+import { ImageAnalysis } from './features/ImageAnalysis';
+import { Connections } from './features/Connections';
+import { carregarChavesSeguras,salvarChavesSeguras } from './lib/credenciais';
+import { ouvirCompartilhamentos,abrirJwLibrary,abrirFonteOficial } from './lib/shareInbox';
+import { CHAVES_VAZIAS } from './lib/nucleo';
+import { VoiceTraining } from './features/VoiceTraining';
+import { SpeechLab } from './features/SpeechLab';
+import { AssistantScreen } from './features/Assistant';
+import { MeetingMode } from './features/MeetingMode';
+import { LibraryScreen } from './features/Library';
+import { GemsScreen } from './features/Gems';
+import type { StudyResult } from './lib/studyEngine';
+import { stylePrompt,StyleScreen } from './features/Style';
+import { MeetingEditor,ArticleEditor } from './features/MeetingEditor';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { App as CapacitorApp } from '@capacitor/app';
 import { Share } from '@capacitor/share';
 import {
   BookOpen,
   Bookmark,
-  CalendarDays,
   Camera,
   Check,
   ChevronLeft,
@@ -62,18 +77,16 @@ import {
   type GrupoEstudo,
 } from './lib/artigo';
 import { analisarEstilo, gravarApagarAprendizado, lerApagarAprendizado } from './lib/estilo';
-import { exportarBackup, importarBackup, textoSemana } from './lib/backup';
+import { exportarBackup, importarBackup, textoSemana, restaurarBackupDados } from './lib/backup';
 import { estatisticasCache, limparCache } from './lib/cache';
 import { falarTexto, iniciarGravacao, pararFala, pararGravacao, reconhecerFala, reproduzirGravacao } from './lib/voz';
 import { agendarLembretes, pedirPermissaoNotificacoes } from './lib/lembretes';
 import { compartilharArquivo, manterTelaAcesa } from './lib/aparelho';
 import {
-  gravarChaves,
   gravarLembretes,
   gravarPrefs,
   gravarPreparacao,
   gravarSalvos,
-  lerChaves,
   lerLembretes,
   lerPrefs,
   lerPreparacao,
@@ -93,7 +106,7 @@ import {
 } from './lib/updateService';
 import type { ComentarioTres, Conferencia, Joia, Modo, PedidoGerar, Resultado, ResultadoTres, Salvo } from './types';
 
-type Tela = 'semana' | 'gerar' | 'joias' | 'foto' | 'salvos' | 'resultado' | 'tres' | 'preparar' | 'reuniao' | 'ajustes' | 'estudo';
+type Tela = 'inicio' | 'pesquisar' | 'perfil' | 'conexoes' | 'voz' | 'discursos' | 'assistente' | 'explorador' | 'estilo' | 'semana' | 'gerar' | 'joias' | 'foto' | 'salvos' | 'resultado' | 'tres' | 'preparar' | 'reuniao' | 'ajustes' | 'estudo';
 
 interface Rascunho {
   modo: Modo;
@@ -144,10 +157,13 @@ async function compartilharTexto(titulo: string, texto: string): Promise<void> {
 }
 
 export default function App() {
-  const [tela, setTela] = useState<Tela>('semana');
+
+  useEffect(()=>{try{for(const k of ['comenta-ai-artigos-v1'])localStorage.removeItem(k);for(let i=localStorage.length-1;i>=0;i--){const k=localStorage.key(i)||'';if(k.startsWith('comenta-ai-cache-v1:pagina:')||k.startsWith('comenta-ai-cache-v1:pesquisa:'))localStorage.removeItem(k)}}catch{/* no user content modified */}},[]);
+  const [tela, setTela] = useState<Tela>('inicio');
   const [historico, setHistorico] = useState<Tela[]>([]);
   const [salvos, setSalvos] = useState<Salvo[]>(() => lerSalvos());
-  const [chaves, setChaves] = useState<Chaves>(() => lerChaves());
+  const [chaves, setChaves] = useState<Chaves>({...CHAVES_VAZIAS});
+  useEffect(()=>{let ativo=true;void carregarChavesSeguras().then(v=>{if(ativo)setChaves(v)}).catch(()=>{if(ativo)setAviso('Não consegui acessar as chaves protegidas. Verifique no Perfil.')});return()=>{ativo=false}},[]);
   const [rascunho, setRascunho] = useState<Rascunho>(RASCUNHO_VAZIO);
   const [resultado, setResultado] = useState<Resultado | null>(null);
   const [salvoAtualId, setSalvoAtualId] = useState<string | null>(null);
@@ -160,10 +176,11 @@ export default function App() {
   // Semana automática (item 1): começa na embutida e busca a oficial.
   const [semana, setSemana] = useState<SemanaDados>(() => semanaEmbutida());
   const [deslocamento, setDeslocamento] = useState(0);
+  const [editaSemana,setEditaSemana]=useState(false);
   const [avisoSemana, setAvisoSemana] = useState('');
   const [carregandoSemana, setCarregandoSemana] = useState(false);
   // Preparar a reunião inteira (item 2).
-  const [preparacao, setPreparacao] = useState<Preparacao | null>(() => lerPreparacao());
+  const [preparacao, setPreparacao] = useState<Preparacao | null>(() => lerPreparacao(semanaEmbutida().chave));
   const [preparando, setPreparando] = useState(false);
   const pararPreparacao = useRef(false);
   // Três comentários por pergunta (item 3).
@@ -186,6 +203,12 @@ export default function App() {
     [tela],
   );
 
+  useEffect(()=>{let stop: (()=>void)|undefined;let disposed=false;void ouvirCompartilhamentos(texto=>{
+    if(!confirm('Receber esta referência ou texto compartilhado no Comenta Aí? O conteúdo será inserido como material informado por você.'))return;
+    const url=texto.match(/https:\/\/[^\s<>"']+/)?.[0]||'';
+    setRascunho({modo:'comentario',tema:texto.slice(0,6000),link:linkOficialValido(url)?url:'',contexto:'Material compartilhado por você.',titulo:'Referência compartilhada'});
+    irPara('gerar');
+  }).then(s=>{if(disposed)s();else stop=s}).catch(()=>undefined);return()=>{disposed=true;stop?.()}},[irPara]);
   const voltar = useCallback(() => {
     setHistorico((h) => {
       if (h.length === 0) return h;
@@ -210,20 +233,22 @@ export default function App() {
   }, [historico, voltar]);
 
   useEffect(() => {
-    gravarSalvos(salvos);
+    try{gravarSalvos(salvos)}catch(e){setErro('Não foi possível salvar os dados no aparelho. Libere espaço e exporte um backup.')}
   }, [salvos]);
 
   // Busca a semana oficial ao abrir e ao trocar esta/próxima.
+  const semanaRequest=useRef(0);
   const carregarSemana = useCallback(async (desloc: number) => {
+    const req=++semanaRequest.current;
     setCarregandoSemana(true);
     try {
       const { semana: dados, aviso: avisoBusca } = await obterSemana(httpDoAparelho(), desloc);
-      setSemana(dados);
+      if(req!==semanaRequest.current)return; setSemana(dados);setPreparacao(lerPreparacao(dados.chave));
       setAvisoSemana(avisoBusca);
     } catch {
       setAvisoSemana('Não consegui buscar a semana nas fontes oficiais agora; mostrando a última semana conhecida.');
     } finally {
-      setCarregandoSemana(false);
+      if(req===semanaRequest.current)setCarregandoSemana(false);
     }
   }, []);
 
@@ -244,8 +269,8 @@ export default function App() {
   }, [aviso]);
 
   const preparados = useMemo(
-    () => new Set(salvos.map((s) => s.parteId).filter(Boolean) as string[]),
-    [salvos],
+    () => new Set(salvos.filter(s=>s.semanaChave===semana.chave).map((s) => s.parteId).filter(Boolean) as string[]),
+    [salvos,semana.chave],
   );
 
   const abrirGeradorDaParte = (parte: Parte) => {
@@ -286,7 +311,7 @@ export default function App() {
     setGerando(true);
     setErro('');
     try {
-      const bruto = await gerarComentario({ ...pedido, anteriores: resumosAnteriores(salvos), estilo: estilo.guiaPrompt || undefined }, chaves);
+      const bruto = await gerarComentario({ ...pedido, anteriores: resumosAnteriores(salvos), estilo: [estilo.guiaPrompt,stylePrompt()].filter(Boolean).join('\n') }, chaves);
       const r =
         fonteOficial && !bruto.base.fontes.some((f) => f.url === fonteOficial.url)
           ? {
@@ -295,8 +320,8 @@ export default function App() {
               conferencia:
                 bruto.conferencia && bruto.conferencia.alertas.length === 0 && bruto.conferencia.estado !== 'com-fontes'
                   ? {
-                      estado: 'com-fontes' as const,
-                      rotulo: 'gerado do parágrafo oficial de A Sentinela, com fontes para conferir',
+                      estado: 'so-material' as const,
+                      rotulo: 'Produzido com material informado por você. Consulte a fonte original.',
                       alertas: [] as string[],
                     }
                   : bruto.conferencia,
@@ -326,11 +351,17 @@ export default function App() {
     }
   };
 
+  const salvarPesquisa=(r:StudyResult,categoria:string)=>{
+    const novo:Salvo={id:crypto.randomUUID(),criadoEm:new Date().toISOString(),semanaChave:semana.chave,titulo:r.title,modo:'comentario',categoria,resultado:{versoes:{profunda:r.comment,curta:r.comment,natural:r.comment},base:{fontes:r.references.map(x=>({titulo:x.reference,url:x.sourceUrl})),textos:[],pontos:r.sections.map(s=>s.title+': '+s.text)},detalhes:[],avisoFontes:r.limitations.join(' '),modelo:'IA',conferencia:{estado:'so-material',rotulo:'Sugestão de IA; consulte as fontes originais',alertas:[]}},jaComentei:false};
+    setSalvos(old=>[novo,...old]);setAviso('Salvo na biblioteca.');
+  };
+
   const salvarResultado = () => {
     if (!resultado) return;
     const novo: Salvo = {
       id: `${Date.now()}`,
       criadoEm: new Date().toISOString(),
+      semanaChave: semana.chave,
       titulo: rascunho.titulo || 'Comentário',
       parteId: rascunho.parteId,
       modo: rascunho.modo,
@@ -398,7 +429,7 @@ export default function App() {
     try {
       const evitar = mais && tres ? tres.comentarios.map((c) => c.texto.slice(0, 220)) : [];
       const r = await gerarTresComentarios(
-        { ...pedido, anteriores: resumosAnteriores(salvos), estilo: estilo.guiaPrompt || undefined },
+        { ...pedido, anteriores: resumosAnteriores(salvos), estilo: [estilo.guiaPrompt,stylePrompt()].filter(Boolean).join('\n') },
         chaves,
         evitar,
       );
@@ -438,6 +469,7 @@ export default function App() {
     const novo: Salvo = {
       id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       criadoEm: new Date().toISOString(),
+      semanaChave: semana.chave,
       titulo: `${titulo} — ${c.rotulo}: ${c.titulo}`,
       parteId,
       modo: 'comentario',
@@ -471,8 +503,8 @@ export default function App() {
           ? {
               ...c,
               conferencia: {
-                estado: 'com-fontes' as const,
-                rotulo: 'gerado do parágrafo oficial de A Sentinela, com fontes para conferir',
+                estado: 'so-material' as const,
+                rotulo: 'Produzido com material informado por você. Consulte a fonte original.',
                 alertas: [],
               },
             }
@@ -486,7 +518,7 @@ export default function App() {
     tema: materialDoGrupo(artigo, grupo),
     contexto:
       `Estudo de A Sentinela da semana de ${semana.periodo}. Responda à pergunta do parágrafo ` +
-      `com base somente no parágrafo oficial e nas fontes oficiais pesquisadas.`,
+      `com base somente nas anotações e referências fornecidas pelo usuário.`,
     anteriores: [],
   });
 
@@ -507,17 +539,17 @@ export default function App() {
     setGerando(true);
     setErro('');
     try {
-      const anterioresTres = estudoTres[grupo.id];
+      const anterioresTres = estudoTres[semana.chave+':'+grupo.id];
       const evitar = mais && anterioresTres ? anterioresTres.comentarios.map((c) => c.texto.slice(0, 220)) : [];
       const bruto = await gerarTresComentarios(
-        { ...pedidoDoGrupo(artigo, grupo), anteriores: resumosAnteriores(salvos), estilo: estilo.guiaPrompt || undefined },
+        { ...pedidoDoGrupo(artigo, grupo), anteriores: resumosAnteriores(salvos), estilo: [estilo.guiaPrompt,stylePrompt()].filter(Boolean).join('\n') },
         chaves,
         evitar,
       );
       const r = comFonteDoArtigo(bruto, artigo);
       setEstudoTres((atual) => ({
         ...atual,
-        [grupo.id]:
+        [semana.chave+':'+grupo.id]:
           mais && anterioresTres
             ? { ...r, comentarios: [...anterioresTres.comentarios, ...r.comentarios] }
             : r,
@@ -561,6 +593,7 @@ export default function App() {
   );
 
   const prepararReuniaoInteira = async (refazer = false) => {
+    if(!semana.confirmada){setAviso('Confirme a programação antes de preparar a reunião.');irPara('semana');return;}
     if (!temChave(chaves)) {
       setAviso('Falta sua chave gratuita para gerar. Cole em Ajustes — ela fica só neste celular.');
       irPara('ajustes');
@@ -576,7 +609,7 @@ export default function App() {
       const antigo = anteriores.get(p.id);
       if (!refazer && antigo?.estado === 'pronto') return antigo;
       if (!refazer && preparados.has(p.id)) {
-        const salvo = salvos.find((s) => s.parteId === p.id);
+        const salvo = salvos.find((s) => s.parteId === p.id && s.semanaChave===semana.chave);
         if (salvo) return { parteId: p.id, titulo: p.titulo, estado: 'pronto', resultado: salvo.resultado };
       }
       return { parteId: p.id, titulo: p.titulo, estado: 'pendente' };
@@ -584,7 +617,7 @@ export default function App() {
     const gravar = () => {
       const nova: Preparacao = { semanaChave: semana.chave, itens: [...itens], atualizadoEm: new Date().toISOString() };
       setPreparacao(nova);
-      gravarPreparacao(nova);
+      try{gravarPreparacao(nova)}catch(e){setErro("O progresso não pôde ser salvo. Libere espaço antes de continuar.");pararPreparacao.current=true}
     };
     gravar();
     for (let idx = 0; idx < itens.length; idx += 1) {
@@ -595,11 +628,13 @@ export default function App() {
       gravar();
       try {
         let resultado: Resultado;
+        if(!parte.contexto.trim())throw new Error("Adicione uma anotação ou trecho selecionado desta parte na programação antes de gerar.");
         if (parte.modo === 'joias') {
           const r = await gerarJoias(
             {
               quantidade: 3,
               leitura: semana.leitura,
+              extra: parte.contexto,
               contexto: `Semana de ${semana.periodo}.`,
               anteriores: resumosAnteriores(salvos),
               evitar: [],
@@ -627,8 +662,9 @@ export default function App() {
               modo: 'comentario',
               tema: parte.titulo,
               contexto: parte.contexto,
+              link: parte.fonteUrl,
               anteriores: resumosAnteriores(salvos),
-              estilo: estilo.guiaPrompt || undefined,
+              estilo: [estilo.guiaPrompt,stylePrompt()].filter(Boolean).join('\n'),
             },
             chaves,
           );
@@ -659,10 +695,11 @@ export default function App() {
   const salvarPreparacaoToda = () => {
     if (!preparacao) return;
     const novos: Salvo[] = preparacao.itens
-      .filter((i) => i.estado === 'pronto' && i.resultado && !salvos.some((s) => s.parteId === i.parteId && s.titulo === i.titulo))
+      .filter((i) => i.estado === 'pronto' && i.resultado && !salvos.some((s) => s.semanaChave===semana.chave && s.parteId === i.parteId && s.titulo === i.titulo))
       .map((i) => ({
         id: `${Date.now()}-${i.parteId}`,
         criadoEm: new Date().toISOString(),
+      semanaChave: semana.chave,
         titulo: i.titulo,
         parteId: i.parteId,
         modo: i.parteId === 'joias' ? ('joias' as Modo) : ('comentario' as Modo),
@@ -682,6 +719,7 @@ export default function App() {
     const novo: Salvo = {
       id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       criadoEm: new Date().toISOString(),
+      semanaChave: semana.chave,
       titulo: tituloDaJoia(j),
       parteId: 'joias',
       modo: 'joias',
@@ -704,7 +742,6 @@ export default function App() {
   const alternarJaComentei = (id: string) =>
     setSalvos((s) => s.map((x) => (x.id === id ? { ...x, jaComentei: !x.jaComentei } : x)));
 
-  const apagarSalvo = (id: string) => setSalvos((s) => s.filter((x) => x.id !== id));
 
   const abrirSalvo = (salvo: Salvo) => {
     setResultado(salvo.resultado);
@@ -719,29 +756,10 @@ export default function App() {
   );
 
   return (
-    <div className="mx-auto min-h-screen w-full max-w-md bg-fundo">
-      <header className="bg-roxo-dark px-5 pb-5 pt-6 text-white">
-        <div className="flex items-center gap-3">
-          <img src="/favicon.svg" alt="" className="h-11 w-11" />
-          <div className="flex-1">
-            <h1 className="text-xl font-extrabold leading-tight">Comenta Aí</h1>
-            <p className="text-sm text-roxo-light">Comentários profundos, bem pesquisados.</p>
-          </div>
-          <button
-            onClick={() => irPara('ajustes')}
-            aria-label="Ajustes"
-            className="relative rounded-full bg-white/15 p-2.5 text-white"
-          >
-            <Settings size={22} />
-            {!temChave(chaves) && (
-              <span className="absolute right-1 top-1 h-2.5 w-2.5 rounded-full bg-dourado" />
-            )}
-          </button>
-        </div>
-      </header>
-
+    <div className="premium-shell">
+      <AppHeader subtitle="Preparação e estudo pessoal" onSettings={()=>irPara('perfil')}/>
       <main className="pb-seguro px-4 pt-4">
-        {historico.length > 0 && tela !== 'semana' && (
+        {historico.length > 0 && tela !== 'inicio' && (
           <button
             onClick={voltar}
             className="mb-3 flex items-center gap-1 text-sm font-semibold text-roxo"
@@ -763,7 +781,32 @@ export default function App() {
           </div>
         )}
 
-        {tela === 'semana' && (
+        {tela==='inicio'&&<HomePanel weekLabel={semana.periodo} meetingLabel={semana.datas||'Reuniões da semana'} confirmed={!!semana.confirmada} progress={partesComentaveis.length?100*partesComentaveis.filter(p=>preparados.has(p.id)||preparacao?.semanaChave===semana.chave&&preparacao.itens.some(i=>i.parteId===p.id&&i.estado==='pronto')).length/partesComentaveis.length:0} onPrepare={()=>{setEditaSemana(!semana.confirmada);irPara('semana')}} onResume={()=>irPara('salvos')} shortcuts={[
+          {id:'joias',title:'Joias espirituais',icon:Gem,onClick:()=>irPara('joias')},
+          {id:'estudo',title:'Estudo de A Sentinela',icon:BookOpen,onClick:()=>irPara('estudo')},
+          {id:'gerar',title:'Criar comentário',icon:MessageSquareText,onClick:()=>{setRascunho(RASCUNHO_VAZIO);irPara('gerar')}},
+          {id:'assistente',title:'Assistente de estudo',icon:Sparkles,onClick:()=>irPara('assistente')}
+        ]} recent={salvos.slice(0,4).map(s=>({id:s.id,title:s.titulo,description:s.categoria||'Comentário salvo',icon:Bookmark,onClick:()=>abrirSalvo(s)}))}/>}
+        {tela==='pesquisar'&&<Hub title="Pesquisar" description="Ferramentas de estudo e consulta de referências." items={[
+          {id:'gerar',title:'Criar comentário',description:'Uma resposta natural ou três opções',icon:MessageSquareText,onClick:()=>{setRascunho(RASCUNHO_VAZIO);irPara('gerar')}},
+          {id:'estilo',title:'Pesquisa em três níveis',description:'Resposta, aprofundamento e aplicação',icon:BookOpenCheck,onClick:()=>irPara('estilo')},
+          {id:'joias',title:'Joias espirituais da semana',icon:Gem,onClick:()=>irPara('joias')},
+          {id:'explorador',title:'Explorador de Joias Espirituais',icon:Compass,onClick:()=>irPara('explorador')},
+          {id:'conexoes',title:'Conexões Bíblicas',icon:Network,onClick:()=>irPara('conexoes')},
+          {id:'assistente',title:'Assistente de Estudo',icon:Sparkles,onClick:()=>irPara('assistente')},
+          {id:'foto',title:'Analisar Imagem',icon:Camera,onClick:()=>irPara('foto')},
+          {id:'jw',title:'Abrir JW Library',description:'Consultar e compartilhar fontes oficiais',icon:ExternalLink,onClick:()=>void abrirJwLibrary().catch(e=>setAviso(String(e)))}
+        ]}/>}
+        {tela==='perfil'&&<><Hub title="Perfil" description="Personalização, integração e configurações." items={[
+          {id:'estilo',title:'Meu Estilo de Comentário',icon:UserRound,onClick:()=>irPara('estilo')},
+          {id:'ajustes',title:'Configurações de IA e privacidade',description:'Provedores, chaves, backup, lembretes e atualizações',icon:Settings,onClick:()=>irPara('ajustes')},
+          {id:'jw',title:'Integração com JW Library',description:'Abra o app oficial e use Compartilhar → Comenta Aí',icon:LibraryBig,onClick:()=>void abrirJwLibrary().catch(e=>setAviso(String(e)))}
+        ]}/><div className="mt-4"><ThemeSelector/></div></>}
+        {tela === 'semana' && (<>
+          <h1 className="text-2xl font-semibold mb-4">Preparação da Reunião</h1>
+          <button className="mb-3 rounded-xl bg-roxo-soft text-roxo p-3 w-full" onClick={()=>void abrirFonteOficial(semana.fonteUrl).catch(e=>setAviso(String(e)))}>Abrir programação no JW Library / fonte oficial</button>
+          <button className="mb-3 rounded-xl bg-roxo-soft text-roxo p-3 w-full" onClick={()=>setEditaSemana(v=>!v)}>{editaSemana?'Fechar cadastro':'Cadastrar/editar programação'}</button>
+          {editaSemana&&<MeetingEditor key={semana.chave} semana={semana} onSave={s=>{setSemana(s);setAviso('Programação salva');}}/>}
           <TelaSemana
             semana={semana}
             deslocamento={deslocamento}
@@ -776,11 +819,12 @@ export default function App() {
             aoAbrirEstudo={() => irPara('estudo')}
             aoModoReuniao={() => irPara('reuniao')}
             aoPrepararTudo={() => irPara('preparar')}
-            totalSalvos={salvos.length}
-          />
+            totalSalvos={salvos.filter(s=>s.semanaChave===semana.chave).length}
+          /></>
         )}
 
-        {tela === 'gerar' && (
+        {tela === 'gerar' && (<>
+          <button className="w-full mb-3 rounded-xl bg-roxo-soft text-roxo p-3" onClick={()=>irPara('estilo')}>Pesquisa em três níveis · Meu Estilo</button>
           <TelaGerar
             rascunho={rascunho}
             gerando={gerando}
@@ -799,10 +843,18 @@ export default function App() {
               )
             }
             aoAvisar={setAviso}
-          />
+          /></>
         )}
 
-        {tela === 'joias' && (
+        {tela==='conexoes'&&<Connections chaves={chaves} onSave={salvarPesquisa}/>}
+        {tela==='voz'&&<VoiceTraining chaves={chaves} salvos={salvos} onSave={salvarPesquisa}/>}
+        {tela==='discursos'&&<SpeechLab chaves={chaves} onSave={salvarPesquisa}/>}
+        {tela==='assistente'&&<AssistantScreen chaves={chaves} onSave={salvarPesquisa}/>}
+        {tela==='explorador'&&<GemsScreen chaves={chaves} onSave={salvarPesquisa}/>}
+        {tela === 'joias' && (<>
+          <button className="w-full mb-3 rounded-xl bg-roxo-soft p-3 text-roxo" onClick={()=>irPara('explorador')}>Explorador de Joias Espirituais</button>
+          <button className="w-full mb-3 rounded-xl bg-roxo-soft p-3 text-roxo" onClick={()=>irPara('assistente')}>Assistente de Estudo</button>
+          <button className="w-full mb-3 rounded-xl bg-roxo-soft p-3 text-roxo" onClick={()=>irPara('conexoes')}>Conexões Bíblicas</button>
           <TelaJoias
             semana={semana}
             gerando={gerando}
@@ -834,22 +886,10 @@ export default function App() {
               else salvarJoia(j, true);
             }}
             aoAvisar={setAviso}
-          />
+          /></>
         )}
 
-        {tela === 'foto' && (
-          <TelaFoto
-            gerando={gerando}
-            aoGerar={(tema, imagemBase64, imagemTipo) =>
-              gerar(
-                { modo: 'imagem', tema, imagemBase64, imagemTipo, anteriores: [] },
-                'Comentário de imagem',
-                undefined,
-              )
-            }
-          />
-        )}
-
+        {tela === 'foto' && <ImageAnalysis chaves={chaves} onSave={salvarPesquisa}/>}
         {tela === 'resultado' && resultado && (
           <TelaResultado
             resultado={resultado}
@@ -928,21 +968,15 @@ export default function App() {
           />
         )}
 
-        {tela === 'salvos' && (
-          <TelaSalvos
-            salvos={salvos}
-            aoAbrir={abrirSalvo}
-            aoAlternar={alternarJaComentei}
-            aoApagar={apagarSalvo}
-            aoModoReuniao={() => irPara('reuniao')}
-          />
-        )}
-
+        {tela === 'salvos' && <button className="w-full mb-3 rounded-xl bg-roxo-soft p-3 text-roxo" onClick={()=>irPara('discursos')}>Laboratório de Discursos</button>}
+        {tela === 'salvos' && <LibraryScreen salvos={salvos} onChange={setSalvos} onOpen={abrirSalvo} onMeeting={()=>irPara('reuniao')} onVoice={()=>irPara('voz')}/>}
         {tela === 'reuniao' && (
-          <TelaReuniao salvos={salvos} semana={semana} aoAlternar={alternarJaComentei} aoAvisar={setAviso} />
+          <MeetingMode salvos={salvos} semana={semana} onChange={setSalvos} />
         )}
 
-        {tela === 'ajustes' && (
+        {tela==='estilo'&&<StyleScreen chaves={chaves} onSave={salvarPesquisa}/>}
+        {tela === 'ajustes' && (<>
+          <button className="w-full mb-3 rounded-xl bg-roxo-soft p-3 text-roxo" onClick={()=>void abrirJwLibrary().catch(e=>setAviso(String(e)))}>Abrir JW Library</button><button className="w-full mb-3 rounded-xl bg-roxo-soft p-3 text-roxo" onClick={()=>irPara('estilo')}>Meu Estilo de Comentário</button>
           <TelaAjustes
             chaves={chaves}
             salvos={salvos}
@@ -951,37 +985,26 @@ export default function App() {
             aoImportar={(novosSalvos, novasChaves) => {
               setSalvos(novosSalvos);
               if (novasChaves) {
-                setChaves(novasChaves);
-                gravarChaves(novasChaves);
+                void salvarChavesSeguras(novasChaves).then(()=>setChaves(novasChaves),()=>setAviso('Falha ao restaurar a chave protegida.'));
               }
             }}
             aoSalvar={(novas) => {
-              setChaves(novas);
-              gravarChaves(novas);
-              setAviso('Chave guardada só neste celular.');
+              void salvarChavesSeguras(novas).then(()=>{setChaves(novas);setAviso('Chave protegida neste aparelho.')},()=>setAviso('Não consegui guardar a chave com segurança.'));
             }}
             aoAvisar={setAviso}
-          />
+          /></>
         )}
       </main>
 
       <UpdatePrompt />
 
-      <nav className="fixed inset-x-0 bottom-0 z-10 border-t border-linha bg-white shadow-nav">
-        <div className="mx-auto grid max-w-md grid-cols-5">
-          <BotaoNav rotulo="Semana" icone={<CalendarDays size={22} />} ativo={tela === 'semana'} aoTocar={() => { setHistorico([]); setTela('semana'); }} />
-          <BotaoNav rotulo="Gerar" icone={<MessageSquareText size={22} />} ativo={tela === 'gerar'} aoTocar={() => { setRascunho(RASCUNHO_VAZIO); irPara('gerar'); }} />
-          <BotaoNav rotulo="Joias" icone={<Gem size={22} />} ativo={tela === 'joias'} aoTocar={() => irPara('joias')} />
-          <BotaoNav rotulo="Foto" icone={<Camera size={22} />} ativo={tela === 'foto'} aoTocar={() => irPara('foto')} />
-          <BotaoNav rotulo="Salvos" icone={<Bookmark size={22} />} ativo={tela === 'salvos'} aoTocar={() => irPara('salvos')} />
-        </div>
-        <div style={{ height: 'env(safe-area-inset-bottom, 0px)' }} />
-      </nav>
+      <BottomNavigation active={tela==='inicio'?'inicio':(['semana','preparar','estudo','reuniao'].includes(tela)?'preparar':(['salvos','discursos','voz'].includes(tela)?'biblioteca':(['perfil','ajustes','estilo'].includes(tela)?'perfil':'pesquisar')))} onNavigate={(area:PremiumArea)=>{if(gerando||preparando){setAviso('Aguarde a geração atual ou pause a preparação.');return;}setHistorico([]);setTela(area==='preparar'?'semana':area==='biblioteca'?'salvos':area);window.scrollTo(0,0)}}/>
+
     </div>
   );
 }
 
-function BotaoNav({ rotulo, icone, ativo, aoTocar }: { rotulo: string; icone: React.ReactNode; ativo: boolean; aoTocar: () => void }) {
+export function BotaoNav({ rotulo, icone, ativo, aoTocar }: { rotulo: string; icone: React.ReactNode; ativo: boolean; aoTocar: () => void }) {
   return (
     <button
       onClick={aoTocar}
@@ -1084,48 +1107,48 @@ function TelaSemana({
 
   return (
     <div>
-      <div className="mb-4 rounded-card bg-roxo-dark p-4 text-white shadow-card">
-        <p className="text-xs font-bold uppercase tracking-wider text-dourado-light">Preparação da semana</p>
+      <div className="mb-4 rounded-card bg-white p-4 text-tinta shadow-card border border-linha">
+        <p className="text-xs font-bold uppercase tracking-wider text-roxo">Preparação da semana</p>
         <h2 className="mt-1 text-lg font-extrabold">{semana.periodo}</h2>
-        <p className="text-sm text-roxo-light">Leitura da Bíblia: {semana.leitura}</p>
-        <p className="mt-1 text-xs text-roxo-light">
+        <p className="text-sm text-suave">Leitura da Bíblia: {semana.leitura}</p>
+        <p className="mt-1 text-xs text-suave">
           {carregandoSemana
-            ? 'Buscando a semana nas fontes oficiais…'
+            ? 'Carregando programação local…'
             : semana.origem === 'oficial'
               ? 'Semana buscada na Biblioteca On-line (wol.jw.org).'
               : semana.origem === 'cache'
                 ? 'Semana guardada neste aparelho da última busca oficial.'
-                : 'Semana embutida no app (ainda não buscada nas fontes oficiais).'}
+                : semana.confirmada ? 'Programação confirmada por você.' : 'Programação ainda não confirmada.'}
         </p>
-        {avisoSemana && <p className="mt-1 text-xs font-semibold text-dourado-light">{avisoSemana}</p>}
+        {avisoSemana && <p className="mt-1 text-xs font-semibold text-roxo">{avisoSemana}</p>}
         <div className="mt-3 flex flex-wrap gap-2">
           <button
             onClick={aoPrepararTudo}
-            className="flex items-center gap-2 rounded-full bg-dourado px-4 py-2 text-sm font-extrabold text-roxo-deep"
+            className="flex items-center gap-2 rounded-full bg-roxo px-4 py-3 text-sm font-medium text-white"
           >
             <ListChecks size={16} /> Preparar a reunião inteira
           </button>
           <button
             onClick={aoModoReuniao}
-            className="flex items-center gap-2 rounded-full bg-white/15 px-4 py-2 text-sm font-extrabold text-white"
+            className="flex items-center gap-2 rounded-full bg-roxo-soft px-4 py-2 text-sm font-extrabold text-roxo"
           >
             <BookOpen size={16} /> Modo reunião ({totalSalvos} salvos)
           </button>
           <button
             onClick={aoAbrirEstudo}
-            className="flex items-center gap-2 rounded-full bg-white/15 px-4 py-2 text-sm font-extrabold text-white"
+            className="flex items-center gap-2 rounded-full bg-roxo-soft px-4 py-2 text-sm font-extrabold text-roxo"
           >
             <BookOpen size={16} /> Estudo de A Sentinela
           </button>
         </div>
-        <div className="mt-3 grid grid-cols-3 gap-1 rounded-card bg-white/10 p-1">
-          <button onClick={() => aoTrocarSemana(0)} className={`rounded-lg py-1.5 text-xs font-extrabold ${deslocamento === 0 ? 'bg-white text-roxo' : 'text-white'}`}>
+        <div className="mt-3 grid grid-cols-3 gap-1 rounded-card bg-fundo p-1">
+          <button onClick={() => aoTrocarSemana(0)} className={`rounded-lg py-1.5 text-xs font-extrabold ${deslocamento === 0 ? 'bg-white text-roxo' : 'text-roxo'}`}>
             Esta semana
           </button>
-          <button onClick={() => aoTrocarSemana(1)} className={`rounded-lg py-1.5 text-xs font-extrabold ${deslocamento === 1 ? 'bg-white text-roxo' : 'text-white'}`}>
+          <button onClick={() => aoTrocarSemana(1)} className={`rounded-lg py-1.5 text-xs font-extrabold ${deslocamento === 1 ? 'bg-white text-roxo' : 'text-roxo'}`}>
             Próxima semana
           </button>
-          <button onClick={aoAtualizarSemana} className="flex items-center justify-center gap-1 rounded-lg py-1.5 text-xs font-extrabold text-white">
+          <button onClick={aoAtualizarSemana} className="flex items-center justify-center gap-1 rounded-lg py-1.5 text-xs font-extrabold text-roxo">
             <RefreshCw size={13} className={carregandoSemana ? 'girando' : ''} /> Atualizar
           </button>
         </div>
@@ -1182,7 +1205,7 @@ function TelaGerar({
   const ditar = async () => {
     setOuvindo(true);
     try {
-      const texto = await reconhecerFala('pt-BR');
+      const texto = await reconhecerFala('pt-BR',true);
       setIdeiaFalada((atual) => (atual ? `${atual} ${texto}` : texto));
       aoAvisar('Ideia ouvida. Ela entra no comentário do seu jeito.');
     } catch (e) {
@@ -1201,7 +1224,7 @@ function TelaGerar({
       <textarea
         value={tema}
         onChange={(e) => setTema(e.target.value)}
-        rows={7}
+        rows={4}
         maxLength={6000}
         placeholder="Cole aqui o parágrafo, a pergunta ou escreva o assunto do estudo…"
         className="mb-4 w-full rounded-card border border-linha bg-white p-3 text-[15px] shadow-card focus:border-roxo"
@@ -1219,7 +1242,7 @@ function TelaGerar({
       {link.trim() !== '' &&
         (linkOk ? (
           <p className="mb-3 flex items-center gap-1 text-xs font-semibold text-ok">
-            <Check size={14} /> Link oficial aceito. O app vai ler essa página e pesquisar fontes relacionadas.
+            <Check size={14} /> Link oficial aceito. Abra a página para conferir; o app não extrai conteúdo automaticamente.
           </p>
         ) : (
           <p className="mb-3 flex items-center gap-1 text-xs font-semibold text-red-700">
@@ -1240,11 +1263,11 @@ function TelaGerar({
             <strong>Sua ideia:</strong> {ideiaFalada}
           </p>
         )}
-        <p className="mt-1 text-xs text-suave">O microfone só é pedido ao tocar; sua voz vira texto neste aparelho.</p>
+        <p className="mt-1 text-xs text-suave">O microfone só é pedido ao tocar. O reconhecimento pode usar o serviço de voz configurado no aparelho.</p>
       </div>
       <BotaoGerar
         gerando={gerando}
-        rotulo="Gerar comentário profundo"
+        rotulo="Gerar comentário"
         desabilitado={!linkOk || (tema.trim() === '' && link.trim() === '' && ideiaFalada.trim() === '')}
         aoTocar={() => aoGerar(tema.trim(), link.trim(), false, ideiaFalada.trim() || undefined)}
       />
@@ -1256,8 +1279,7 @@ function TelaGerar({
         <Sparkles size={18} /> Gerar 3 comentários diferentes (curto, natural, profundo)
       </button>
       <p className="mt-3 text-xs leading-relaxed text-suave">
-        O comentário é gerado a partir do material colado e de fontes oficiais do jw.org e da
-        Biblioteca On-line, sempre baseado nas crenças das Testemunhas de Jeová. Confira as fontes
+        O comentário é gerado a partir do material informado; links oficiais não são lidos automaticamente. A IA não representa publicação oficial. Confira as fontes
         na base da pesquisa antes de comentar. A geração usa modelos gratuitos e pode levar
         de alguns segundos a cerca de 2 minutos. A geração usa sua chave gratuita, guardada só neste celular (Ajustes).
       </p>
@@ -1462,7 +1484,7 @@ ${extra.trim()}` : pergunta)}
   );
 }
 
-function TelaFoto({
+export function TelaFoto({
   gerando,
   aoGerar,
 }: {
@@ -1726,7 +1748,7 @@ function TelaResultado({
   );
 }
 
-function TelaSalvos({
+export function TelaSalvos({
   salvos,
   aoAbrir,
   aoAlternar,
@@ -1789,7 +1811,7 @@ function TelaSalvos({
   );
 }
 
-function TelaReuniao({ salvos, semana, aoAlternar, aoAvisar }: { salvos: Salvo[]; semana: SemanaDados; aoAlternar: (id: string) => void; aoAvisar: (m: string) => void }) {
+export function TelaReuniao({ salvos, semana, aoAlternar, aoAvisar }: { salvos: Salvo[]; semana: SemanaDados; aoAlternar: (id: string) => void; aoAvisar: (m: string) => void }) {
   const ordem = [...semana.meioSemana, ...semana.fimSemana].map((p) => p.id);
   const ordenados = [...salvos].sort((a, b) => {
     const ia = a.parteId ? ordem.indexOf(a.parteId) : 999;
@@ -2197,7 +2219,6 @@ function TelaAjustes({
       </div>
 
       <AjustesExtras
-        chaves={chaves}
         salvos={salvos}
         semana={semana}
         estilo={estilo}
@@ -2221,7 +2242,7 @@ function TelaAjustes({
 function SeloConferencia({ conferencia, doCache }: { conferencia?: Conferencia; doCache?: boolean }) {
   if (!conferencia && !doCache) return null;
   const cores =
-    conferencia?.estado === 'com-fontes'
+    conferencia?.estado === 'com-fontes' && conferencia.alertas.length === 0
       ? 'border-green-200 bg-green-50 text-green-900'
       : conferencia?.estado === 'so-material'
         ? 'border-amber-200 bg-amber-50 text-amber-900'
@@ -2241,7 +2262,7 @@ function SeloConferencia({ conferencia, doCache }: { conferencia?: Conferencia; 
           <TriangleAlert size={16} className="mt-0.5 shrink-0" /> {a}
         </p>
       ))}
-      {doCache && <p className="mt-1 text-xs font-semibold">Reaproveitado do cache deste aparelho — gerado na hora, sem gastar cota.</p>}
+      {doCache && <p className="mt-1 text-xs font-semibold">Reaproveitado do cache deste aparelho — sem nova geração.</p>}
     </div>
   );
 }
@@ -2470,6 +2491,7 @@ function TelaEstudo({
   const parte = semana.fimSemana.find((p) => p.id === 'estudo-sentinela');
   const url = parte?.fonteUrl ?? '';
   const [artigo, setArtigo] = useState<ArtigoEstudo | null>(null);
+  const [editarArtigo,setEditarArtigo]=useState(false);
   const [carregando, setCarregando] = useState(true);
   const [erroEstudo, setErroEstudo] = useState('');
   const [avisoEstudo, setAvisoEstudo] = useState('');
@@ -2508,7 +2530,7 @@ function TelaEstudo({
   );
 
   useEffect(() => {
-    setGrupoAberto(null);
+    setGrupoAberto(null);setArtigo(null);
     void carregar();
   }, [carregar]);
 
@@ -2571,7 +2593,7 @@ function TelaEstudo({
   );
 
   const detalheGrupo = (grupo: GrupoEstudo, indice: number) => {
-    const tres = tresPorGrupo[grupo.id];
+    const tres = tresPorGrupo[semana.chave+':'+grupo.id];
     const gerandoEste = gerandoGrupo === grupo.id;
     const salvosDoGrupo = salvos.filter(
       (s) => s.parteId === parteIdDoGrupo(semana.chave, grupo),
@@ -2628,7 +2650,7 @@ function TelaEstudo({
             </button>
           </div>
           <p className="mt-2 text-xs leading-relaxed text-suave">
-            Os comentários nascem deste parágrafo oficial e de fontes oficiais pesquisadas, com
+            Os comentários são sugestões de IA com o conteúdo fornecido por você, com
             selo de conferência. Confira antes de comentar.
           </p>
         </article>
@@ -2783,6 +2805,7 @@ function TelaEstudo({
         </div>
       )}
 
+      {url && <div className="mb-3"><button className="rounded-xl bg-roxo-soft text-roxo p-3 w-full" onClick={()=>setEditarArtigo(v=>!v)}>{editarArtigo?'Fechar cadastro':'Cadastrar perguntas e parágrafos'}</button>{(editarArtigo||!artigo)&&<ArticleEditor key={url} url={url} initial={artigo} onSave={a=>{setArtigo(a);setErroEstudo('');setEditarArtigo(false)}}/>}</div>}
       {!carregando && erroEstudo && (
         <div className="rounded-card border border-red-200 bg-red-50 p-4 text-sm leading-relaxed text-red-800">
           <p className="mb-3 flex gap-2">
@@ -2836,7 +2859,7 @@ function TelaEstudo({
             <p className="mt-2 text-xs text-roxo-light">
               {artigo.grupos.length} perguntas ·{' '}
               {artigo.grupos.reduce((s, g) => s + g.paragrafos.length, 0)} parágrafos ·{' '}
-              {artigo.origem === 'cache' ? 'guardado neste aparelho' : 'buscado na fonte oficial'}
+              {artigo.origem === 'cache' ? 'guardado neste aparelho' : 'cadastrado por você'}
             </p>
             {avisoEstudo && <p className="mt-1 text-xs font-semibold text-dourado-light">{avisoEstudo}</p>}
             <div className="mt-3">
@@ -3099,14 +3122,12 @@ function TelaPreparar({
 const NOMES_DIAS = ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'];
 
 function AjustesExtras({
-  chaves,
   salvos,
   semana,
   estilo,
   aoImportar,
   aoAvisar,
 }: {
-  chaves: Chaves;
   salvos: Salvo[];
   semana: SemanaDados;
   estilo: ReturnType<typeof analisarEstilo>;
@@ -3114,12 +3135,11 @@ function AjustesExtras({
   aoAvisar: (msg: string) => void;
 }) {
   const [lembretes, setLembretes] = useState<ConfigLembretes>(() => lerLembretes());
-  const [incluirChave, setIncluirChave] = useState(false);
   const [stats, setStats] = useState(() => estatisticasCache());
   const entradaBackup = useRef<HTMLInputElement>(null);
 
   const partesFaltando = () => {
-    const preparados = new Set(salvos.map((s) => s.parteId).filter(Boolean));
+    const preparados = new Set(salvos.filter(s=>s.semanaChave===semana.chave).map((s) => s.parteId).filter(Boolean));
     return [...semana.meioSemana, ...semana.fimSemana].filter(
       (p) => p.comentavel && !preparados.has(p.id),
     ).length;
@@ -3159,15 +3179,10 @@ function AjustesExtras({
       const json = exportarBackup(
         salvos,
         { lembretes: lerLembretes(), prefs: lerPrefs(), semanaChave: semana.chave },
-        incluirChave,
-        incluirChave ? chaves : undefined,
+        false,
       );
       await compartilharArquivo({ nome: 'comenta-ai-backup.json', conteudo: json, tipo: 'application/json' });
-      aoAvisar(
-        incluirChave
-          ? 'Backup exportado COM a sua chave dentro. Guarde em lugar seguro e não compartilhe.'
-          : 'Backup exportado sem a chave. Guarde o arquivo em lugar seguro.',
-      );
+      aoAvisar('Backup exportado sem chaves de API. Guarde o arquivo em lugar seguro.');
     } catch (e) {
       aoAvisar(e instanceof Error ? e.message : 'Não consegui exportar agora.');
     }
@@ -3181,6 +3196,10 @@ function AjustesExtras({
         `Importar ${dados.salvos.length} comentário(s) deste backup? Isso substitui os comentários salvos atuais deste aparelho.`,
       );
       if (!ok) return;
+      restaurarBackupDados(dados);
+      if(dados.extras.lembretes){const l=dados.extras.lembretes as ConfigLembretes;if(Array.isArray(l.dias)&&typeof l.ativo==="boolean"&&Number.isInteger(l.hora)&&Number.isInteger(l.minuto))gravarLembretes(l);}
+      if(dados.extras.prefs){const p=dados.extras.prefs as ReturnType<typeof lerPrefs>;if(Number.isFinite(p.fonteReuniao)&&Number.isFinite(p.fonteEstudo))gravarPrefs(p);}
+      setLembretes(lerLembretes());
       aoImportar(dados.salvos, dados.chaves);
       aoAvisar('Backup importado. Seus comentários voltaram para este aparelho.');
     } catch (e) {
@@ -3193,7 +3212,7 @@ function AjustesExtras({
     const itens = ordem
       .filter((p) => p.comentavel)
       .map((p) => {
-        const salvo = salvos.find((s) => s.parteId === p.id);
+        const salvo = salvos.find((s) => s.parteId === p.id && s.semanaChave===semana.chave);
         return { parte: `${p.numero ? `${p.numero}. ` : ''}${p.titulo}`, texto: salvo?.resultado.versoes.profunda ?? '(ainda não preparado)' };
       });
     try {
@@ -3289,20 +3308,9 @@ function AjustesExtras({
         </h3>
         <p className="mb-3 text-xs leading-relaxed text-suave">
           Guarde seus comentários, histórico e ajustes num arquivo para não perder nada se trocar
-          de celular. Por padrão a chave NÃO vai no arquivo.
+          de celular. As chaves nunca vão no arquivo; trechos de publicações e áudio não são exportados.
         </p>
-        <label className="mb-3 flex items-start gap-2 text-sm font-semibold text-tinta">
-          <input
-            type="checkbox"
-            checked={incluirChave}
-            onChange={(e) => setIncluirChave(e.target.checked)}
-            className="mt-1"
-          />
-          <span>
-            Incluir minha chave no backup (quem tiver o arquivo terá a chave — só se guardar em
-            lugar seguro)
-          </span>
-        </label>
+
         <div className="grid grid-cols-2 gap-2">
           <button
             onClick={() => void exportar()}

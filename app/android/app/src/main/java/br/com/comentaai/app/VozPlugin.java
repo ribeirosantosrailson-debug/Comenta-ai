@@ -6,6 +6,8 @@ import android.media.MediaPlayer;
 import android.media.MediaRecorder;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.SystemClock;
+import android.util.Base64;
 import android.speech.RecognitionListener;
 import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
@@ -19,6 +21,8 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 import com.getcapacitor.annotation.Permission;
 import com.getcapacitor.annotation.PermissionCallback;
 import java.io.File;
+import java.io.FileInputStream;
+import java.io.ByteArrayOutputStream;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -28,8 +32,8 @@ import java.util.Locale;
  * (texto -> fala) e gravação de treino (gravar / ouvir a própria voz).
  *
  * Tudo usa os serviços do próprio Android (SpeechRecognizer,
- * TextToSpeech, MediaRecorder/MediaPlayer): nenhum áudio sai do
- * aparelho por este plugin e nenhuma chave é necessária. A permissão
+ * TextToSpeech, MediaRecorder/MediaPlayer): a gravação é local; o reconhecimento padrão do Android pode usar rede
+ * conforme o serviço instalado e nenhuma chave é necessária. A permissão
  * de microfone (RECORD_AUDIO) só é pedida no momento em que a pessoa
  * toca em ditar ou gravar — nunca na abertura do app.
  *
@@ -62,10 +66,21 @@ public class VozPlugin extends Plugin {
     private MediaRecorder recorder;
     private File arquivoGravacao;
     private long gravacaoInicioMs = 0;
+    private long gravacaoPausadaMs = 0;
+    private long pausasTotalMs = 0;
+    private static final int MAX_AUDIO_BYTES = 5 * 1024 * 1024;
 
     // ---- Reprodução da gravação --------------------------------------
     private MediaPlayer player;
     private PluginCall reproduzirCall;
+
+    @Override
+    public void load() {
+        File antiga = new File(getContext().getCacheDir(), "gravacao-treino.aac");
+        if (antiga.exists()) antiga.delete();
+        File anterior = new File(getContext().getCacheDir(), "gravacao-treino.m4a");
+        if (anterior.exists()) anterior.delete();
+    }
 
     // ==================================================================
     // Ditado: reconhecer({ idioma }) -> { texto }
@@ -93,12 +108,18 @@ public class VozPlugin extends Plugin {
     }
 
     private void iniciarReconhecimento(PluginCall call) {
-        if (!SpeechRecognizer.isRecognitionAvailable(getContext())) {
+        boolean somenteLocal = Boolean.TRUE.equals(call.getBoolean("somenteLocal", false));
+        if (somenteLocal && (Build.VERSION.SDK_INT < Build.VERSION_CODES.S
+                || !SpeechRecognizer.isOnDeviceRecognitionAvailable(getContext()))) {
+            call.reject("Reconhecimento local indisponível neste aparelho.", "LOCAL_INDISPONIVEL");
+            return;
+        }
+        if (!somenteLocal && !SpeechRecognizer.isRecognitionAvailable(getContext())) {
             call.reject("O reconhecimento de voz não está disponível neste aparelho.",
                     "RECONHECIMENTO_INDISPONIVEL");
             return;
         }
-        if (reconhecerCall != null) {
+        if (reconhecerCall != null || recorder != null) {
             call.reject("Já estou ouvindo. Termine o ditado atual primeiro.", "OCUPADO");
             return;
         }
@@ -108,7 +129,9 @@ public class VozPlugin extends Plugin {
         getActivity().runOnUiThread(() -> {
             try {
                 destruirRecognizer();
-                recognizer = SpeechRecognizer.createSpeechRecognizer(getContext());
+                recognizer = somenteLocal && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+                        ? SpeechRecognizer.createOnDeviceSpeechRecognizer(getContext())
+                        : SpeechRecognizer.createSpeechRecognizer(getContext());
                 recognizer.setRecognitionListener(new RecognitionListener() {
                     @Override
                     public void onResults(Bundle results) {
@@ -190,6 +213,7 @@ public class VozPlugin extends Plugin {
                 intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, idioma);
                 intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
                 intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false);
+                if (somenteLocal) intent.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true);
                 recognizer.startListening(intent);
             } catch (Exception e) {
                 terminarReconhecimento(null,
@@ -352,7 +376,7 @@ public class VozPlugin extends Plugin {
     }
 
     private void comecarGravacao(PluginCall call) {
-        if (recorder != null) {
+        if (recorder != null || reconhecerCall != null) {
             call.reject("Já existe uma gravação em andamento.", "OCUPADO");
             return;
         }
@@ -361,26 +385,30 @@ public class VozPlugin extends Plugin {
             // Uma gravação de treino por vez, sempre no cache do app
             // (some se o Android limpar o cache; não é arquivo do usuário).
             arquivoGravacao = new File(getContext().getCacheDir(),
-                    "gravacao-treino.m4a");
+                    "gravacao-treino.aac");
             if (arquivoGravacao.exists()) arquivoGravacao.delete();
 
             recorder = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
                     ? new MediaRecorder(getContext())
                     : new MediaRecorder();
             recorder.setAudioSource(MediaRecorder.AudioSource.MIC);
-            recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4);
+            recorder.setOutputFormat(MediaRecorder.OutputFormat.AAC_ADTS);
             recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC);
             recorder.setAudioEncodingBitRate(128_000);
             recorder.setAudioSamplingRate(44_100);
             recorder.setOutputFile(arquivoGravacao.getAbsolutePath());
             recorder.prepare();
             recorder.start();
-            gravacaoInicioMs = System.currentTimeMillis();
+            gravacaoInicioMs = SystemClock.elapsedRealtime();
+            pausasTotalMs = 0;
+            gravacaoPausadaMs = 0;
             JSObject ok = new JSObject();
             ok.put("ok", true);
             call.resolve(ok);
         } catch (Exception e) {
             liberarRecorder();
+            if (arquivoGravacao != null) arquivoGravacao.delete();
+            arquivoGravacao = null;
             call.reject("Não consegui iniciar a gravação neste aparelho.",
                     "GRAVACAO_FALHOU", e);
         }
@@ -393,7 +421,8 @@ public class VozPlugin extends Plugin {
             return;
         }
         double duracaoSegundos =
-                (System.currentTimeMillis() - gravacaoInicioMs) / 1000.0;
+                (Math.max(0, (gravacaoPausadaMs > 0 ? gravacaoPausadaMs : SystemClock.elapsedRealtime())
+                        - gravacaoInicioMs - pausasTotalMs)) / 1000.0;
         try {
             recorder.stop();
         } catch (RuntimeException e) {
@@ -414,7 +443,72 @@ public class VozPlugin extends Plugin {
         call.resolve(resultado);
     }
 
+    @PluginMethod
+    public void pausarGravacao(PluginCall call) {
+        if (recorder == null || gravacaoPausadaMs > 0) {
+            call.reject("Nenhuma gravação ativa para pausar.", "SEM_GRAVACAO"); return;
+        }
+        try {
+            recorder.pause();
+            gravacaoPausadaMs = SystemClock.elapsedRealtime();
+            call.resolve();
+        } catch (Exception e) { call.reject("Não consegui pausar a gravação.", "GRAVACAO_FALHOU"); }
+    }
+
+    @PluginMethod
+    public void continuarGravacao(PluginCall call) {
+        if (recorder == null || gravacaoPausadaMs == 0) {
+            call.reject("Nenhuma gravação pausada.", "SEM_GRAVACAO"); return;
+        }
+        try {
+            recorder.resume();
+            pausasTotalMs += SystemClock.elapsedRealtime() - gravacaoPausadaMs;
+            gravacaoPausadaMs = 0;
+            call.resolve();
+        } catch (Exception e) { call.reject("Não consegui retomar a gravação.", "GRAVACAO_FALHOU"); }
+    }
+
+    @PluginMethod
+    public void apagarGravacao(PluginCall call) {
+        liberarRecorder();
+        pararPlayerInterno(true);
+        if (arquivoGravacao != null && arquivoGravacao.exists() && !arquivoGravacao.delete()) {
+            call.reject("Não consegui apagar a gravação.", "FALHA_EXCLUSAO"); return;
+        }
+        arquivoGravacao = null;
+        call.resolve();
+    }
+
+    /** Os bytes só são devolvidos ao WebView se a pessoa escolher transcrever
+     * o áudio via provedor de IA (nenhuma chamada a rede aqui). */
+    @PluginMethod
+    public void obterAudioGravado(PluginCall call) {
+        if (recorder != null || arquivoGravacao == null || !arquivoGravacao.exists()) {
+            call.reject("Finalize a gravação antes de transcrever.", "SEM_GRAVACAO"); return;
+        }
+        if (arquivoGravacao.length() <= 0 || arquivoGravacao.length() > MAX_AUDIO_BYTES) {
+            call.reject("Gravação grande demais ou inválida para transcrição. Grave um trecho menor.", "AUDIO_INVALIDO"); return;
+        }
+        try (FileInputStream in = new FileInputStream(arquivoGravacao);
+             ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            byte[] buffer = new byte[8192];
+            int count;
+            while ((count = in.read(buffer)) != -1) {
+                if ((long)out.size() + count > MAX_AUDIO_BYTES) throw new IllegalStateException();
+                out.write(buffer, 0, count);
+            }
+            JSObject dados = new JSObject();
+            dados.put("base64", Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP));
+            dados.put("mimeType", "audio/aac");
+            call.resolve(dados);
+        } catch (Exception e) {
+            call.reject("Não foi possível ler a gravação.", "AUDIO_INVALIDO");
+        }
+    }
+
     private void liberarRecorder() {
+        gravacaoPausadaMs = 0;
+        pausasTotalMs = 0;
         if (recorder != null) {
             try {
                 recorder.release();
@@ -532,6 +626,8 @@ public class VozPlugin extends Plugin {
         reconhecerCall = null;
         liberarRecorder();
         pararPlayerInterno(false);
+        if (arquivoGravacao != null) arquivoGravacao.delete();
+        arquivoGravacao = null;
         if (tts != null) {
             try {
                 tts.stop();

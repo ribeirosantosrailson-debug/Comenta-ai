@@ -122,3 +122,7 @@ Configurações).
   OTA (APK primeiro, `version.json` por último, raiz do Achou Oferta
   intacta em 1.1.31). Instalação pelo próprio app continua dependendo
   da confirmação do Railson no POCO.
+
+## 1.3.0 — Segurança do atualizador
+
+A partir desta versão, o manifesto exige SHA-256 em hexadecimal, versão inteira e URL HTTPS restrita à pasta oficial do Comenta Aí. O plugin Android valida redirecionamentos, hash, identificação do pacote, versão e certificado do APK em comparação à instalação atual, antes de entregar ao instalador. A atualização não é silenciosa; o Android mantém sua confirmação. O APK de teste tem outro pacote e certificado, e não registra o atualizador oficial. O manifesto publicado da 1.2.0 permanece intacto. Não utilize o APK independente no canal oficial.

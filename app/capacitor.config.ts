@@ -4,11 +4,11 @@ const config: CapacitorConfig = {
   appId: 'br.com.comentaai.app',
   appName: 'Comenta Aí',
   webDir: 'dist',
-  backgroundColor: '#4C1D95',
+  backgroundColor: '#F8F9FC',
   plugins: {
     StatusBar: {
       overlaysWebView: false,
-      backgroundColor: '#4C1D95',
+      backgroundColor: '#F8F9FC',
     },
   },
 };

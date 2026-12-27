@@ -47,7 +47,7 @@ export function gravarSalvos(lista: Salvo[]): void {
   try {
     localStorage.setItem(CHAVE, JSON.stringify(lista));
   } catch {
-    // armazenamento cheio/indisponível: o app continua sem travar
+    throw new Error('Armazenamento cheio ou indisponível.');
   }
 }
 
@@ -106,24 +106,20 @@ const CHAVE_PREPARACAO = 'comenta-ai-preparacao-v1';
 const CHAVE_LEMBRETES = 'comenta-ai-lembretes-v1';
 const CHAVE_PREFS = 'comenta-ai-prefs-v1';
 
-export function lerPreparacao(): Preparacao | null {
-  try {
-    const bruto = localStorage.getItem(CHAVE_PREPARACAO);
-    if (!bruto) return null;
-    const dados = JSON.parse(bruto) as Preparacao;
-    return dados && Array.isArray(dados.itens) ? dados : null;
-  } catch {
-    return null;
-  }
+const CHAVE_PREPARACOES = 'comenta-ai-preparacoes-v2';
+function mapaPreparacao():Record<string,Preparacao>{
+ try{const map=JSON.parse(localStorage.getItem(CHAVE_PREPARACOES)||'{}') as Record<string,Preparacao>;
+ const antigo=JSON.parse(localStorage.getItem(CHAVE_PREPARACAO)||'null') as Preparacao|null;
+ if(antigo&&antigo.semanaChave&&Array.isArray(antigo.itens)&&!map[antigo.semanaChave])map[antigo.semanaChave]=antigo;
+ return map}catch{return {}}
 }
-
-export function gravarPreparacao(p: Preparacao | null): void {
-  try {
-    if (p) localStorage.setItem(CHAVE_PREPARACAO, JSON.stringify(p));
-    else localStorage.removeItem(CHAVE_PREPARACAO);
-  } catch {
-    // armazenamento cheio/indisponível: o app continua sem travar
-  }
+export function lerPreparacao(semanaChave?:string):Preparacao|null{
+ const map=mapaPreparacao();if(semanaChave)return map[semanaChave]??null;
+ return Object.values(map).sort((a,b)=>b.atualizadoEm.localeCompare(a.atualizadoEm))[0]??null;
+}
+export function gravarPreparacao(p:Preparacao|null):void{
+ if(!p)return;const map=mapaPreparacao();map[p.semanaChave]=p;
+ try{localStorage.setItem(CHAVE_PREPARACOES,JSON.stringify(map))}catch{throw new Error('O progresso não pôde ser gravado no armazenamento do aparelho.')}
 }
 
 export interface ConfigLembretes {

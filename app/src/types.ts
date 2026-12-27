@@ -46,6 +46,13 @@ export interface Salvo {
   modo: Modo;
   resultado: Resultado;
   jaComentei: boolean;
+  semanaChave?: string;
+  categoria?: string;
+  favorito?: boolean;
+  etiquetas?: string[];
+  referencia?: string;
+  modificadoEm?: string;
+  estadoReuniao?: 'preparado' | 'utilizado' | 'nao-utilizado';
 }
 
 // Uma joia da lista gerada de uma vez (pergunta aberta da leitura da semana).
@@ -80,6 +87,8 @@ export interface PedidoGerar {
   link?: string;
   imagemBase64?: string;
   imagemTipo?: string;
+  audioBase64?: string;
+  audioTipo?: string;
   contexto?: string;
   outroAngulo?: boolean;
   anteriores: string[];

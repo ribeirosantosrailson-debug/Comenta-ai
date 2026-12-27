@@ -17,6 +17,9 @@ public class MainActivity extends BridgeActivity {
         // POCO e Motorola, 14/12/2026).
         // Atualizador OTA: baixa o APK novo e abre o instalador.
         registerPlugin(AppUpdaterPlugin.class);
+        registerPlugin(CredenciaisPlugin.class);
+        registerPlugin(ShareInboxPlugin.class);
+        ShareInboxPlugin.receber(getIntent());
         // Voz: ditado, leitura em voz alta e gravação de treino.
         registerPlugin(VozPlugin.class);
         // Lembretes de reunião (AlarmManager + notificação).
