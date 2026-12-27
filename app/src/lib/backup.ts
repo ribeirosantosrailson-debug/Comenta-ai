@@ -131,10 +131,11 @@ export function textoSemana(periodo: string, itens: { parte: string; texto: stri
   return linhas.join('\n').trimEnd();
 }
 
-const EXTRAS_KEYS=['comenta-ai-style-v2','comenta-ai-semanas-manuais-v2','comenta-ai-preparacao-v1','comenta-ai-preparacoes-v2','comenta-ai-lembretes-v1','comenta-ai-prefs-v1','comenta-ai-theme-v1','comenta-ai-reuniao-position-v2','comenta-ai-conversas-v2','comenta-ai-conexoes-v2','comenta-ai-discurso-draft-v2'];
+const READER_FIELDS=new Set(['id','week','url','title','reference','question','notes','partId','category','style','seconds','result','updatedAt']);
+const EXTRAS_KEYS=['comenta-ai-leitor-preparacao-v1','comenta-ai-style-v2','comenta-ai-semanas-manuais-v2','comenta-ai-preparacao-v1','comenta-ai-preparacoes-v2','comenta-ai-lembretes-v1','comenta-ai-prefs-v1','comenta-ai-theme-v1','comenta-ai-reuniao-position-v2','comenta-ai-conversas-v2','comenta-ai-conexoes-v2','comenta-ai-discurso-draft-v2'];
 export function coletarExtrasPessoais():Record<string,unknown>{
  const out:Record<string,unknown>={};
- try{for(const key of EXTRAS_KEYS){const raw=localStorage.getItem(key);if(raw===null)continue;if(key==='comenta-ai-theme-v1'){out[key]=raw;continue}let v=JSON.parse(raw);if(key==='comenta-ai-discurso-draft-v2'){v={...v,material:''}}out[key]=v}}catch{/* existing items not erased */}
+ try{for(const key of EXTRAS_KEYS){const raw=localStorage.getItem(key);if(raw===null)continue;if(key==='comenta-ai-theme-v1'){out[key]=raw;continue}let v=JSON.parse(raw);if(key==='comenta-ai-discurso-draft-v2'){v={...v,material:''}}if(key==='comenta-ai-leitor-preparacao-v1'&&Array.isArray(v)){v=v.map(({id,week,url,title,reference,question,notes,partId,category,style,seconds,result,updatedAt})=>({id,week,url,title,reference,question,notes,partId,category,style,seconds,result,updatedAt}))}out[key]=v}}catch{/* existing items not erased */}
  return out;
 }
 function plain(v:unknown):v is Record<string,unknown>{return !!v&&typeof v==='object'&&!Array.isArray(v)}
@@ -144,6 +145,7 @@ function validPart(v:unknown):boolean{return plain(v)&&typeof v.id==='string'&&t
 function validPrep(v:unknown):boolean{return plain(v)&&typeof v.semanaChave==='string'&&typeof v.atualizadoEm==='string'&&Array.isArray(v.itens)&&v.itens.every(x=>plain(x)&&typeof x.parteId==='string'&&typeof x.titulo==='string'&&['pendente','gerando','pronto','erro'].includes(String(x.estado))&&(!x.resultado||plain(x.resultado)&&plain(x.resultado.versoes)&&typeof x.resultado.versoes.profunda==='string'))}
 function valido(key:string,v:unknown):boolean{
  if(key==='comenta-ai-theme-v1')return ['light','dark','system'].includes(String(v));
+ if(key==='comenta-ai-leitor-preparacao-v1')return Array.isArray(v)&&v.length<=1000&&v.every(d=>plain(d)&&Object.keys(d).every(k=>READER_FIELDS.has(k))&&typeof d.id==='string'&&typeof d.week==='string'&&typeof d.url==='string'&&linkOficialValido(d.url)&&['title','reference','question','notes','style','category','updatedAt'].every(k=>typeof d[k]==='string')&&[15,20,30,40,60].includes(Number(d.seconds))&&(!d.result||validStudy(d.result)));
  if(key==='comenta-ai-conversas-v2')return Array.isArray(v)&&v.length<=2000&&v.every(c=>plain(c)&&typeof c.id==='string'&&typeof c.title==='string'&&Array.isArray(c.turns)&&c.turns.every(t=>plain(t)&&typeof t.question==='string'&&validStudy(t.result)));
  if(!plain(v))return false;
  switch(key){

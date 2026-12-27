@@ -41,7 +41,9 @@ CHROMIUM_BIN=/tmp/chromium python3 -u tests/browser_smoke.py --version integrate
 - `--suite full-backup`: download e importação completos; migração de chave web para AES-GCM não exportável no IndexedDB, persistência segura após recarregar.
 - `--suite malformed`: rejeição de extras aninhados malformados, preservando registros.
 - `--suite evidence`: citação literal exata fornecida pelo usuário aceita apenas como apoio local; citação inventada rejeitada mesmo usando ID válido.
-- `--suite weekly-reader`: metadados confirmados 2026-52/53 em perfil novo, links exatos da programação e Sentinela, abertura intencional do leitor web interceptada, virada de semana em primeiro plano (inclusive ano ISO), semana futura sem conteúdo inventado, prioridade e preservação dos dados manuais existentes.
+- `--suite weekly-reader`: metadados confirmados 2026-52/53 em perfil novo, links exatos da programação e Sentinela, entrada na estação de leitura e preparação e abertura web somente após clique explícito em "Abrir página original", virada de semana em primeiro plano (inclusive ano ISO), semana futura sem conteúdo inventado, prioridade e preservação dos dados manuais existentes.
+- `--suite reader-workspace`: estação única de leitura/preparação em 320 × 640, 412 × 915, tablet e escuro, tamanho da leitura, ocultar/mostrar, teclado menor; IA interceptada, três níveis, edição, nota e comentário preparado sem duplicação, associação à semana/parte/fonte, retomada, isolamento e backup sem trecho bruto. O provedor fictício retorna de propósito o trecho completo para exercitar a máscara de conteúdo.
+- `--suite inline-bridge`: simulação das interfaces de promise/callback do Capacitor, medição e atualização dos limites do leitor, identificação de sessão, descarte de evento obsoleto, aviso de erro/recarregar, ocultar e fechar. **Não** testa o WebView do Android.
 - `--suite media-backup`: arquivo de imagem inválido e backup JSON corrompido.
 - `--suite ai`: geração e salvamento de comentário, recarregamento e
   persistência, credencial rejeitada, limite de requisições, API fora do ar,
@@ -80,6 +82,15 @@ aberturas de links oficiais por clique, interceptadas e sem transferência
 de conteúdo; virada de 2026-52 para 2026-53 e 2027-01 em data controlada;
 e a precedência da programação local existente sobre os metadados iniciais.
 
+No build de produção 1.3.2, 36/36 cenários passaram. Os 31 anteriores foram
+reexecutados, além de quatro tamanhos/temas da estação integrada
+(incluindo edição, associação, rascunhos, backup e isolamento), e um teste
+da interface JS de leitor nativo com ponte Capacitor simulada. O provedor
+fictício devolveu o trecho selecionado completo: o rascunho guardado não
+continha o trecho após a máscara. Uma tentativa de restaurar backup com
+campo bruto de trecho também foi rejeitada. Não houve teste físico do leitor
+Android nem carregamento real da publicação no harness.
+
 ### Capturas reais
 
 ```bash
@@ -87,7 +98,10 @@ CHROMIUM_BIN=/tmp/chromium python3 tests/screenshot_gallery.py
 ```
 
 Gera seis capturas reais da interface em perfil vazio e uma colagem PNG em
-`tests/out/Comenta-Ai-redesign.png`. O diretório de saída é ignorado pelo Git.
+`tests/out/Comenta-Ai-redesign.png`. Para as duas telas reais da estação de
+leitura/preparação (interface web, leitor externo indicado, nenhuma publicação
+simulada), execute `python3 tests/reader_gallery.py`; saída
+`tests/out/Comenta-Ai-leitura-preparacao.png`. O diretório de saída é ignorado pelo Git.
 
 ## O que estes testes não provam
 

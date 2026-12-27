@@ -29,4 +29,11 @@ public class SecurityPoliciesTest {
         assertFalse(ShareInboxPlugin.fonteOficial("jwlibrary://unknown"));
         assertFalse(ShareInboxPlugin.fonteOficial(null));
     }
+    @Test public void inlineReaderBoundsAreScaledAndClipped() {
+        assertArrayEquals(new int[]{20,140,620,740},InlineReaderPlugin.calcularLimites(10,50,300,300,360,720,1200,0,40,720,1280));
+        assertArrayEquals(new int[]{0,40,720,1240},InlineReaderPlugin.calcularLimites(-100,-100,1000,1000,360,720,1200,0,40,720,1280));
+        assertArrayEquals(new int[]{0,0,0,0},InlineReaderPlugin.calcularLimites(0,900,300,300,360,720,1200,0,40,720,1280));
+        assertArrayEquals(new int[]{0,0,0,0},InlineReaderPlugin.calcularLimites(0,0,300,300,0,720,1200,0,40,720,1280));
+        assertArrayEquals(new int[]{0,0,0,0},InlineReaderPlugin.calcularLimites(Double.NaN,0,300,300,360,720,1200,0,40,720,1280));
+    }
 }

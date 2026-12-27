@@ -137,6 +137,14 @@ def fixture_response(request_text: str) -> dict:
                                        evidenceIds=[eid],evidenceQuotes=[{"id":eid,"quote":excerpt}])
         except (ValueError,TypeError):
             pass
+    comment_result=COMMENT
+    if "Pergunta exclusiva do rascunho de leitura" in prompt:
+        # Deliberately echo the entire fictional excerpt as a provider might.
+        # The reader must mask it in the returned draft before persistence.
+        clip="TRECHO SINTÉTICO TEMPORÁRIO: abc-quatro-cinco-seis."
+        comment_result=COMMENT+" "+clip
+        if sections:
+            sections[-1]["text"]+= " "+clip
     if "imagem" in request_text.lower():
         details = ["Descrição fictícia sem identificar pessoas reais."]
     else:
@@ -152,7 +160,7 @@ def fixture_response(request_text: str) -> dict:
         "title": "Resultado fictício de teste", "titulo": "Resultado fictício de teste",
         "answer": COMMENT, "resposta": COMMENT, "response": COMMENT,
         "respostaDireta": SHORT, "aprofundamento": NATURAL, "aplicacao": COMMENT,
-        "explanation": NATURAL, "comment": COMMENT, "comentario": COMMENT,
+        "explanation": NATURAL, "comment": comment_result, "comentario": COMMENT,
         "contexto": COMMENT, "significado": COMMENT, "licoes": [COMMENT],
         "aplicacaoPessoal": COMMENT, "relacoes": [relation],
         "referencias": [], "references": [], "fontes": [], "sources": [],
@@ -1156,6 +1164,9 @@ def malformed_extras_case(browser,url:str):
                 "turns":[{"question":"pergunta inválida","result":{"title":"erro","comment":"","sections":[None],"references":[],"limitations":[]}}]}]),
             ("comenta-ai-semanas-manuais-v2",{THIS:{**week_fixture(THIS,"Semana inválida"),"meioSemana":[None]}}),
             ("comenta-ai-style-v2",{"style":"Natural","seconds":30,"wpm":120,"preferences":[None],"feedback":[None]}),
+            ("comenta-ai-leitor-preparacao-v1",[{"id":"malformed-reader","week":THIS,"url":"https://wol.jw.org/pt/",
+                "title":"Rascunho inválido","reference":"","question":"","notes":"Nota de teste","category":"Comentários",
+                "style":"Natural","seconds":30,"updatedAt":NOW,"excerpt":"Campo bruto indevido de teste"}]),
         ]:
             prev=page.evaluate("(k)=>localStorage.getItem(k)",key)
             backup={"app":"comenta-ai","versao":1,"salvos":[],"extras":{key:value}}
@@ -1165,7 +1176,7 @@ def malformed_extras_case(browser,url:str):
             visible(page,r"Backup inválido|dados.*incompatíveis|configurações.*incompatíveis|não é um backup válido")
             assert page.evaluate("(k)=>localStorage.getItem(k)",key)==prev, f"Importação inválida alterou {key}"
             assert page.evaluate("JSON.parse(localStorage.getItem('comenta-ai-salvos-v1'))")==before
-        return "3 extras estruturados corrompidos rejeitados antes de substituir dados"
+        return "4 extras estruturados corrompidos (incluindo trecho bruto em rascunho) rejeitados antes de substituir dados"
     finally:ctx.close()
 
 def evidence_case(browser,url:str):
@@ -1216,8 +1227,12 @@ def official_week_reader_case(browser,url:str):
     def check_open(button_regex,expected):
         before=len(mock.official_attempts)
         # Navigation from intentional tap is intercepted, never opened over network.
+        btn(page,button_regex).click()
+        expect(page.get_by_role("region",name="Leitura e preparação integradas")).to_be_visible()
+        visible(page,r"Prepare seu comentário")
+        assert len(mock.official_attempts)==before,"Leitura web tentou buscar automaticamente"
         with ctx.expect_page(timeout=8_000) as opened:
-            btn(page,button_regex).click()
+            page.get_by_role("link",name=re.compile(r"Abrir página original")).click()
         child=opened.value
         child.wait_for_timeout(200)
         data=page.evaluate("window.__officialOpens.at(-1)")
@@ -1226,6 +1241,8 @@ def official_week_reader_case(browser,url:str):
         child.close()
         assert len(mock.official_attempts)==before+1,(mock.official_attempts,expected)
         assert mock.official_attempts[-1]=="GET wol.jw.org"+urllib.parse.urlsplit(expected).path,mock.official_attempts
+        expect(page.get_by_role("region",name="Leitura e preparação integradas")).to_be_visible()
+        btn(page,r"^Fechar leitura$").click()
     try:
         page.goto(url,wait_until="networkidle")
         visible(page,r"21/12/2026 a 27/12/2026")
@@ -1236,15 +1253,14 @@ def official_week_reader_case(browser,url:str):
         visible(page,r"Ezequiel 7[–-]8")
         visible(page,r"Cântico 128")
         visible(page,r"Com bons amigos")
-        check_open(r"^Ver programação oficial dentro do app$",expected_prefix+"2026/52")
+        check_open(r"^Ler e preparar a programação oficial$",expected_prefix+"2026/52")
         btn(page,r"^Próxima semana$").click()
         visible(page,r"28/12/2026 a 03/01/2027")
         visible(page,r"Ezequiel 9[–-]10")
         visible(page,r"Cântico 119")
         visible(page,r"Tire tempo para o texto diário")
-        check_open(r"^Ver programação oficial dentro do app$",expected_prefix+"2026/53")
-        btn(page,r"^Estudo de A Sentinela$").click()
-        check_open(r"Ler A Sentinela na fonte oficial dentro do app","https://wol.jw.org/pt/wol/d/r5/lp-t/2026605")
+        check_open(r"^Ler e preparar a programação oficial$",expected_prefix+"2026/53")
+        check_open(r"^Estudo de A Sentinela$","https://wol.jw.org/pt/wol/d/r5/lp-t/2026605")
         nav(page,r"^Preparar$")
         btn(page,r"^Esta semana$").click()
         visible(page,r"21/12/2026 a 27/12/2026")
@@ -1261,7 +1277,7 @@ def official_week_reader_case(browser,url:str):
         visible(page,r"04/01/2027 a 10/01/2027")
         visible(page,r"ainda não foi confirmada|confirme os dados locais")
         assert not page.get_by_text("Tire tempo para o texto diário",exact=True).count()
-        check_open(r"^Ver programação oficial dentro do app$",expected_prefix+"2027/1")
+        check_open(r"^Ler e preparar a programação oficial$",expected_prefix+"2027/1")
         # No publication data was persisted merely from the verified metadata.
         assert page.evaluate("localStorage.getItem('comenta-ai-semanas-manuais-v2')") is None
         assert mock.provider_calls==0 and not errors,errors
@@ -1292,13 +1308,250 @@ def weekly_manual_priority_case(browser,url:str):
         return "programação local confirmada preservada, sem substituição pelo seed"
     finally:ctx.close()
 
+READER_KEY="comenta-ai-leitor-preparacao-v1"
+TEST_EXCERPT="TRECHO SINTÉTICO TEMPORÁRIO: abc-quatro-cinco-seis."
+DRAFT_QUESTION="Pergunta exclusiva do rascunho de leitura"
+DRAFT_REFERENCE="Referência fictícia de teste"
+DRAFT_EDIT="Minha sugestão pessoal revisada e fictícia."
+
+def reader_layout(page: Page, label: str):
+    panel=page.get_by_role("region",name="Painel de preparação")
+    expect(panel).to_be_visible()
+    workspace=page.get_by_role("region",name="Leitura e preparação integradas")
+    rect=workspace.bounding_box()
+    assert rect and rect["width"]<=page.viewport_size["width"]+1 and rect["height"]<=page.viewport_size["height"]+1,(label,rect)
+    assert panel.evaluate("(el)=>el.scrollWidth<=el.clientWidth+2"),label+" painel transborda horizontalmente"
+    assert panel.evaluate("(el)=>el.clientHeight>0"),label+" painel sem área útil"
+    # All controls remain within the scrollable preparation panel.
+    field(page,r"Minhas anotações").scroll_into_view_if_needed()
+    expect(field(page,r"Minhas anotações")).to_be_visible()
+
+def open_reader_home(page: Page):
+    nav(page,r"^Início$")
+    btn(page,r"^Ler programação oficial$").click()
+    expect(page.get_by_role("region",name="Leitura e preparação integradas")).to_be_visible()
+    visible(page,r"Prepare seu comentário")
+
+def read_drafts(page:Page):
+    return page.evaluate("(k)=>JSON.parse(localStorage.getItem(k)||'[]')",READER_KEY)
+
+def reader_workspace_case(browser,url:str,viewport:dict,scheme:str,full=False):
+    ctx=browser.new_context(viewport=viewport,locale="pt-BR",color_scheme=scheme,
+                            timezone_id="America/Sao_Paulo",accept_downloads=True)
+    mock=MockTraffic(url);ctx.route("**/*",mock)
+    page=ctx.new_page();page.set_default_timeout(8_000);errors=[]
+    page.on("pageerror",lambda error:errors.append(str(error)))
+    # Only fictional fixture credentials, no agenda or personal cache.
+    page.add_init_script("""if (!localStorage.getItem('reader-test-seeded')) {
+      localStorage.setItem('comenta-ai-ajustes-v1',JSON.stringify({gemini:'fixture-only-not-a-real-key',openrouter:'',preferido:'gemini'}));
+      localStorage.setItem('reader-test-seeded','1');
+    }
+    Object.defineProperty(navigator,'canShare',{value:()=>false,configurable:true})""")
+    page.clock.set_fixed_time(dt.datetime(2026,12,27,15,tzinfo=dt.timezone.utc))
+    try:
+        page.goto(url,wait_until="networkidle")
+        open_reader_home(page)
+        reader_layout(page,"reader initial")
+        visible(page,r"Leitura integrada no Android")
+        visible(page,r"Na versão web, abra a fonte oficial em outra aba")
+        btn(page,r"^Leitura maior$").click()
+        reader_layout(page,"leitura maior")
+        btn(page,r"^Painel maior$").click()
+        btn(page,r"^Ocultar leitura$").click()
+        reader_layout(page,"leitura oculta")
+        btn(page,r"^Mostrar leitura$").click()
+        assert not mock.official_attempts and mock.provider_calls==0
+        if viewport["width"]<600:
+            page.set_viewport_size({"width":viewport["width"],"height":400})
+            field(page,r"Minhas anotações").focus()
+            reader_layout(page,"keyboard")
+            page.set_viewport_size(viewport)
+        if not full:
+            btn(page,r"^Fechar leitura$").click()
+            expect(page.get_by_role("region",name="Leitura e preparação integradas")).to_have_count(0)
+            assert not errors,errors
+            return "workspace, tema, viewport, alternância de tamanho e teclado; zero rede"
+        field(page,r"Parte da reunião").select_option(value="tesouros-discurso")
+        field(page,r"Parágrafo ou referência").fill(DRAFT_REFERENCE)
+        field(page,r"Pergunta / assunto").fill(DRAFT_QUESTION)
+        field(page,r"Minhas anotações").fill(NOTE)
+        field(page,r"^Trecho selecionado$").fill(TEST_EXCERPT)
+        field(page,r"Conferi este trecho").check()
+        assert all(TEST_EXCERPT not in json.dumps(d) for d in read_drafts(page))
+        assert mock.provider_calls==0
+        btn(page,r"^Salvar anotação$").click()
+        visible(page,r"Anotação salva na biblioteca")
+        btn(page,r"^Preparar em três níveis$").click()
+        visible(page,r"Comentário preparado")
+        for key in ["Nível 1 — Resposta direta","Nível 2 — Pesquisa aprofundada","Nível 3 — Aplicação pessoal"]:
+            visible(page,re.escape(key))
+        assert mock.provider_calls==1 and TEST_EXCERPT in mock.request_bodies[-1]
+        assert "Consulte o trecho na fonte original" in field(page,r"^Comentário editável$").input_value()
+        assert TEST_EXCERPT not in json.dumps(read_drafts(page))
+        field(page,r"^Comentário editável$").fill(DRAFT_EDIT)
+        btn(page,r"^Salvar como preparado$").click()
+        visible(page,r"Comentário salvo como preparado")
+        btn(page,r"^Salvar como preparado$").click()
+        page.wait_for_timeout(200)
+        data=page.evaluate("JSON.parse(localStorage.getItem('comenta-ai-salvos-v1')||'[]')")
+        assert len(data)==2,data
+        note=next(d for d in data if d["categoria"]=="Anotações pessoais")
+        comment=next(d for d in data if d["categoria"]!="Anotações pessoais")
+        assert note.get("parteId") is None and note["resultado"]["versoes"]["profunda"]==NOTE
+        assert comment["semanaChave"]=="2026-52" and comment["parteId"]=="tesouros-discurso" and comment["estadoReuniao"]=="preparado"
+        assert comment["resultado"]["versoes"]["profunda"]==DRAFT_EDIT
+        assert comment["resultado"]["base"]["fontes"][0]["url"]=="https://wol.jw.org/pt/wol/meetings/r5/lp-t/2026/52"
+        assert TEST_EXCERPT not in json.dumps(data)
+        d=next(d for d in read_drafts(page) if d["reference"]==DRAFT_REFERENCE)
+        assert d["result"]["comment"]==DRAFT_EDIT and d["week"]=="2026-52"
+        assert TEST_EXCERPT not in json.dumps(read_drafts(page))
+        btn(page,r"^Fechar leitura$").click()
+        nav(page,r"^Preparar$")
+        row=page.get_by_role("button").filter(has_text=re.compile("O momento escolhido por Jeová")).first
+        expect(row).to_contain_text("Preparado")
+        nav(page,r"^Biblioteca$")
+        visible(page,re.escape(DRAFT_REFERENCE))
+        visible(page,re.escape(DRAFT_EDIT))
+        # Reloaded home reader: the original draft may be in the weekly list,
+        # because the user assigned a specific part after starting from home.
+        page.reload(wait_until="networkidle")
+        open_reader_home(page)
+        if field(page,r"Parágrafo ou referência").input_value()!=DRAFT_REFERENCE:
+            page.get_by_text(re.compile(r"Rascunhos desta semana")).first.click()
+            btn(page,rf"^{re.escape(DRAFT_REFERENCE)}$").click()
+        expect(field(page,r"Minhas anotações")).to_have_value(NOTE)
+        expect(field(page,r"^Trecho selecionado$")).to_have_value("")
+        expect(field(page,r"^Comentário editável$")).to_have_value(DRAFT_EDIT)
+        btn(page,r"^Fechar leitura$").click()
+        nav(page,r"^Preparar$")
+        # Source isolation within the same week/part: open the part-specific document.
+        row=page.get_by_role("button").filter(has_text=re.compile("O momento escolhido por Jeová")).first
+        row.click()
+        expect(page.get_by_role("region",name="Leitura e preparação integradas")).to_be_visible()
+        expect(page.locator(".reader-source small")).to_have_text("https://wol.jw.org/pt/wol/d/r5/lp-t/202026408")
+        expect(field(page,r"Parágrafo ou referência")).to_have_value("")
+        field(page,r"Minhas anotações").fill("Outra anotação fictícia da fonte específica")
+        btn(page,r"^Fechar leitura$").click()
+        btn(page,r"^Próxima semana$").click()
+        btn(page,r"^Ler e preparar a programação oficial$").click()
+        expect(page.locator(".reader-source small")).to_have_text("https://wol.jw.org/pt/wol/meetings/r5/lp-t/2026/53")
+        expect(field(page,r"Parágrafo ou referência")).to_have_value("")
+        expect(field(page,r"Minhas anotações")).to_have_value("")
+        field(page,r"Parágrafo ou referência").fill("Semana seguinte")
+        field(page,r"Minhas anotações").fill("Outra semana fictícia")
+        btn(page,r"^Fechar leitura$").click()
+        drafts=read_drafts(page)
+        assert any(x["week"]=="2026-53" and x["reference"]=="Semana seguinte" for x in drafts)
+        assert any(x["week"]=="2026-52" and x["reference"]==DRAFT_REFERENCE and x["notes"]==NOTE for x in drafts)
+        # Real backup download and reload/import restore retains drafts but no raw excerpt.
+        nav(page,r"^Perfil$")
+        btn(page,r"Configurações de IA e privacidade").click()
+        with page.expect_download() as download:
+            btn(page,r"^Exportar backup$").click()
+        raw=pathlib.Path(download.value.path()).read_bytes()
+        assert TEST_EXCERPT.encode() not in raw and TEST_KEY.encode() not in raw
+        backup=json.loads(raw)
+        assert len(backup["extras"][READER_KEY])>=3
+        page.evaluate("(k)=>localStorage.removeItem(k)",READER_KEY)
+        page.once("dialog",lambda dialog:dialog.accept())
+        page.locator("input[type=file][accept='.json,application/json']").last.set_input_files(
+            {"name":"reader-backup-teste.json","mimeType":"application/json","buffer":raw})
+        visible(page,r"Backup importado")
+        assert read_drafts(page)==backup["extras"][READER_KEY]
+        assert mock.provider_calls==1 and not mock.official_attempts and not errors,errors
+        return "3 níveis, edição, nota e preparado sem duplicar, semana/fonte isoladas, retomada e backup sem trecho"
+    finally:ctx.close()
+
+def inline_bridge_case(browser,url:str):
+    """Simulate Capacitor native promise/callback bridge; no Android or real WebView."""
+    ctx=browser.new_context(viewport={"width":412,"height":915},locale="pt-BR",timezone_id="America/Sao_Paulo")
+    mock=MockTraffic(url);ctx.route("**/*",mock)
+    page=ctx.new_page();page.set_default_timeout(8_000);errors=[]
+    page.on("pageerror",lambda error:errors.append(str(error)))
+    page.clock.set_fixed_time(dt.datetime(2026,12,27,15,tzinfo=dt.timezone.utc))
+    page.add_init_script("""(() => {
+      window.androidBridge={};
+      window.__bridgeCalls=[];let idx=0;const callbacks=new Map();
+      const headers={
+        InlineReader:['abrir','mover','ocultar','voltar','recarregar','addListener','removeListener'],
+        App:['addListener','removeListener','getInfo','minimizeApp'],
+        Credenciais:['carregar','salvar'],
+        ShareInbox:['consumir','addListener','removeListener','abrirFonteInterna','abrirFonte','abrirBiblioteca'],
+        AppUpdater:['verificar','atualizar','addListener','removeListener'],
+        StatusBar:['setStyle','setBackgroundColor'],
+      };
+      const emit=(plugin,event,data)=>{
+        for(const x of callbacks.values())if(x.plugin===plugin&&x.event===event)x.cb(data);
+      };
+      window.__inlineEvent=(data)=>emit('InlineReader','estado',data);
+      window.Capacitor={
+        PluginHeaders:Object.entries(headers).map(([name,methods])=>({name,methods:methods.map(name=>({name,rtype:name==='addListener'?'callback':'promise'}))})),
+        nativeCallback:async(plugin,method,options,cb)=>{
+          const id=String(++idx);callbacks.set(id,{plugin,event:options.eventName,cb});
+          window.__bridgeCalls.push({plugin,method,options});return id;
+        },
+        nativePromise:async(plugin,method,options)=>{
+          window.__bridgeCalls.push({plugin,method,options});
+          if(method==='removeListener'){callbacks.delete(options.callbackId);return;}
+          if(plugin==='App'&&method==='getInfo')return {id:'br.com.comentaai.app',name:'Comenta Aí',version:'1.3.1',build:'7'};
+          if(plugin==='Credenciais'&&method==='carregar')return {existe:false};
+          if(plugin==='ShareInbox'&&method==='consumir')return {texto:''};
+          if(plugin==='InlineReader'&&method==='abrir'){
+            setTimeout(()=>emit(plugin,'estado',{status:'ready',url:options.url,session:options.session}),50);return;
+          }
+          if(plugin==='InlineReader'&&method==='voltar')return {canGoBack:false};
+          return {};
+        }
+      };
+    })()""")
+    try:
+        page.goto(url,wait_until="networkidle")
+        open_reader_home(page)
+        page.wait_for_function("window.__bridgeCalls.some(x=>x.plugin==='InlineReader'&&x.method==='abrir')")
+        page.wait_for_function("window.__bridgeCalls.some(x=>x.plugin==='InlineReader'&&x.method==='mover')")
+        calls=page.evaluate("window.__bridgeCalls.filter(x=>x.plugin==='InlineReader')")
+        opened=next(x["options"] for x in calls if x["method"]=="abrir")
+        assert opened["url"]=="https://wol.jw.org/pt/wol/meetings/r5/lp-t/2026/52"
+        b=opened["bounds"]
+        assert b["left"]>=0 and b["top"]>=0 and b["width"]>0 and b["height"]>0 and b["viewportWidth"]==412,b
+        slot=page.locator(".reader-slot").bounding_box()
+        assert abs(b["height"]-slot["height"])<3,b
+        initial_count=len([x for x in calls if x["method"]=="mover"])
+        page.set_viewport_size({"width":320,"height":640})
+        page.wait_for_function("(n)=>window.__bridgeCalls.filter(x=>x.plugin==='InlineReader'&&x.method==='mover').length>n",arg=initial_count)
+        page.wait_for_function("window.__bridgeCalls.filter(x=>x.plugin==='InlineReader'&&x.method==='mover').at(-1).options.bounds.viewportWidth===320")
+        resized=page.evaluate("window.__bridgeCalls.filter(x=>x.plugin==='InlineReader'&&x.method==='mover').at(-1).options")
+        assert resized["session"]==opened["session"] and 0<resized["bounds"]["height"]<b["height"]
+        page.evaluate("window.__inlineEvent({session:'stale-session',status:'error',message:'stale event should be ignored'})")
+        assert not page.get_by_text("stale event should be ignored").count()
+        page.evaluate("(session)=>window.__inlineEvent({session,status:'error',message:'Falha simulada do leitor'})",opened["session"])
+        visible(page,r"Falha simulada do leitor")
+        visible(page,r"Não foi possível abrir a leitura integrada")
+        btn(page,r"^Atualizar$").click()
+        page.wait_for_function("window.__bridgeCalls.some(x=>x.plugin==='InlineReader'&&x.method==='recarregar')")
+        # Closing/hiding must target exactly the corresponding native session.
+        btn(page,r"^Ocultar leitura$").click()
+        page.wait_for_function("(s)=>window.__bridgeCalls.some(x=>x.plugin==='InlineReader'&&x.method==='ocultar'&&x.options.session===s)",arg=opened["session"])
+        btn(page,r"^Mostrar leitura$").click()
+        page.wait_for_function("window.__bridgeCalls.filter(x=>x.plugin==='InlineReader'&&x.method==='abrir').length>=2")
+        second=page.evaluate("window.__bridgeCalls.filter(x=>x.plugin==='InlineReader'&&x.method==='abrir').at(-1).options")
+        assert second["session"]!=opened["session"]
+        btn(page,r"^Fechar leitura$").click()
+        page.wait_for_function("(s)=>window.__bridgeCalls.some(x=>x.plugin==='InlineReader'&&x.method==='ocultar'&&x.options.session===s)",arg=second["session"])
+        assert not mock.official_attempts and mock.provider_calls==0
+        # Unimplemented non-reader simulated APIs may report a handled warning;
+        # no unhandled pageerror is allowed.
+        assert not errors,errors
+        return "bridge simulado: URL/sessão, limites, resize, evento obsoleto ignorado, erro, recarregar, ocultar/fechar"
+    finally:ctx.close()
+
 def run():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--url", help="URL de Vite já iniciado; padrão inicia preview em localhost.")
     ap.add_argument("--port", type=int, default=4197)
     ap.add_argument("--dev", action="store_true", help="Servidor Vite em vez de dist/preview")
     ap.add_argument("--version", choices=["baseline", "integrated"], default="integrated")
-    ap.add_argument("--suite", choices=["smoke", "ai", "meeting", "style", "gems", "library", "meeting-mode", "assistant", "speech", "voice", "connections", "image", "theme", "full-backup", "malformed", "evidence", "weekly-reader", "media-backup", "all"], default="all")
+    ap.add_argument("--suite", choices=["smoke", "ai", "meeting", "style", "gems", "library", "meeting-mode", "assistant", "speech", "voice", "connections", "image", "theme", "full-backup", "malformed", "evidence", "weekly-reader", "reader-workspace", "inline-bridge", "media-backup", "all"], default="all")
     ap.add_argument("--screenshots", type=pathlib.Path, help="Diretório para capturas de teste (ficção).")
     ap.add_argument("--chromium", default=os.environ.get("CHROMIUM_BIN") or shutil.which("chromium") or shutil.which("google-chrome"))
     args = ap.parse_args()
@@ -1364,6 +1617,12 @@ def run():
             if args.version == "integrated" and args.suite in ("weekly-reader", "all"):
                 case("Programação oficial 52/53, leitor web e virada de semana",lambda:official_week_reader_case(browser,url))
                 case("Programação manual anterior preservada",lambda:weekly_manual_priority_case(browser,url))
+            if args.version == "integrated" and args.suite in ("reader-workspace", "all"):
+                for w,h,scheme in [(320,640,"light"),(412,915,"light"),(768,1024,"light"),(412,915,"dark")]:
+                    case(f"Leitura e preparação {w}x{h} {scheme}",
+                         lambda w=w,h=h,scheme=scheme: reader_workspace_case(browser,url,{"width":w,"height":h},scheme,full=(w==412 and scheme=="light")))
+            if args.version == "integrated" and args.suite in ("inline-bridge", "all"):
+                case("Contrato leitor nativo (bridge simulado)",lambda:inline_bridge_case(browser,url))
             browser.close()
     finally:
         if proc:

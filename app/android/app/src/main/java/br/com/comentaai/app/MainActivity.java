@@ -19,6 +19,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(AppUpdaterPlugin.class);
         registerPlugin(CredenciaisPlugin.class);
         registerPlugin(ShareInboxPlugin.class);
+        registerPlugin(InlineReaderPlugin.class);
         ShareInboxPlugin.receber(getIntent());
         // Voz: ditado, leitura em voz alta e gravação de treino.
         registerPlugin(VozPlugin.class);

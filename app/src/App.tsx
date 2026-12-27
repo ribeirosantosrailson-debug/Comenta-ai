@@ -1,9 +1,11 @@
+import { ReadingPreparation,type ReaderSession,type ReaderSave,type ReaderShared } from './features/ReadingPreparation';
+import { inlineReaderBack } from './lib/inlineReader';
 import { AppHeader,BottomNavigation,HomePanel,Hub,ThemeSelector,type PremiumArea } from './premium';
 import { Compass,Network,LibraryBig,BookOpenCheck,UserRound } from 'lucide-react';
 import { ImageAnalysis } from './features/ImageAnalysis';
 import { Connections } from './features/Connections';
 import { carregarChavesSeguras,salvarChavesSeguras } from './lib/credenciais';
-import { ouvirCompartilhamentos,abrirJwLibrary,abrirFonteInterna } from './lib/shareInbox';
+import { ouvirCompartilhamentos,abrirJwLibrary } from './lib/shareInbox';
 import { CHAVES_VAZIAS } from './lib/nucleo';
 import { VoiceTraining } from './features/VoiceTraining';
 import { SpeechLab } from './features/SpeechLab';
@@ -106,7 +108,7 @@ import {
 } from './lib/updateService';
 import type { ComentarioTres, Conferencia, Joia, Modo, PedidoGerar, Resultado, ResultadoTres, Salvo } from './types';
 
-type Tela = 'inicio' | 'pesquisar' | 'perfil' | 'conexoes' | 'voz' | 'discursos' | 'assistente' | 'explorador' | 'estilo' | 'semana' | 'gerar' | 'joias' | 'foto' | 'salvos' | 'resultado' | 'tres' | 'preparar' | 'reuniao' | 'ajustes' | 'estudo';
+type Tela = 'leitor' | 'inicio' | 'pesquisar' | 'perfil' | 'conexoes' | 'voz' | 'discursos' | 'assistente' | 'explorador' | 'estilo' | 'semana' | 'gerar' | 'joias' | 'foto' | 'salvos' | 'resultado' | 'tres' | 'preparar' | 'reuniao' | 'ajustes' | 'estudo';
 
 interface Rascunho {
   modo: Modo;
@@ -161,6 +163,8 @@ export default function App() {
   useEffect(()=>{try{for(const k of ['comenta-ai-artigos-v1'])localStorage.removeItem(k);for(let i=localStorage.length-1;i>=0;i--){const k=localStorage.key(i)||'';if(k.startsWith('comenta-ai-cache-v1:pagina:')||k.startsWith('comenta-ai-cache-v1:pesquisa:'))localStorage.removeItem(k)}}catch{/* no user content modified */}},[]);
   const [tela, setTela] = useState<Tela>('inicio');
   const [historico, setHistorico] = useState<Tela[]>([]);
+  const [readerSession,setReaderSession]=useState<ReaderSession|null>(null);
+  const [readerShared,setReaderShared]=useState<ReaderShared|null>(null);
   const [salvos, setSalvos] = useState<Salvo[]>(() => lerSalvos());
   const [chaves, setChaves] = useState<Chaves>({...CHAVES_VAZIAS});
   useEffect(()=>{let ativo=true;void carregarChavesSeguras().then(v=>{if(ativo)setChaves(v)}).catch(()=>{if(ativo)setAviso('Não consegui acessar as chaves protegidas. Verifique no Perfil.')});return()=>{ativo=false}},[]);
@@ -206,6 +210,7 @@ export default function App() {
   useEffect(()=>{let stop: (()=>void)|undefined;let disposed=false;void ouvirCompartilhamentos(texto=>{
     if(!confirm('Receber esta referência ou texto compartilhado no Comenta Aí? O conteúdo será inserido como material informado por você.'))return;
     const url=texto.match(/https:\/\/[^\s<>"']+/)?.[0]||'';
+    if(tela==='leitor'){setReaderShared({id:crypto.randomUUID(),text:texto,url:linkOficialValido(url)?url:undefined});return;}
     setRascunho({modo:'comentario',tema:texto.slice(0,6000),link:linkOficialValido(url)?url:'',contexto:'Material compartilhado por você.',titulo:'Referência compartilhada'});
     irPara('gerar');
   }).then(s=>{if(disposed)s();else stop=s}).catch(()=>undefined);return()=>{disposed=true;stop?.()}},[irPara]);
@@ -221,6 +226,7 @@ export default function App() {
   // Botão voltar do Android navega dentro do app; na tela inicial, minimiza.
   useEffect(() => {
     const ouvinte = CapacitorApp.addListener('backButton', ({ canGoBack }) => {
+      if(tela==='leitor'){void inlineReaderBack().then(r=>{if(!r.canGoBack)voltar()},()=>voltar());return;}
       if (historico.length > 0) {
         voltar();
       } else if (!canGoBack) {
@@ -230,7 +236,7 @@ export default function App() {
     return () => {
       void ouvinte.then((o) => o.remove());
     };
-  }, [historico, voltar]);
+  }, [historico, voltar,tela]);
 
   useEffect(() => {
     try{gravarSalvos(salvos)}catch(e){setErro('Não foi possível salvar os dados no aparelho. Libere espaço e exporte um backup.')}
@@ -268,10 +274,17 @@ export default function App() {
     void CapacitorApp.addListener('appStateChange',({isActive})=>{if(isActive)refresh()}).then(h=>{if(closed)void h.remove();else remove=()=>void h.remove()}).catch(()=>undefined);
     return()=>{closed=true;clearInterval(timer);document.removeEventListener('visibilitychange',refresh);remove?.()};
   },[carregarSemana,deslocamento]);
-  const abrirProgramacao=()=>void abrirFonteInterna(urlProgramacaoOficial(semana.chave)).catch(e=>setAviso(e instanceof Error?e.message:String(e)));
-  // Direciona também os links oficiais das telas antigas ao leitor isolado.
-  useEffect(()=>{const handler=(e:MouseEvent)=>{if(e.defaultPrevented)return;const a=(e.target as HTMLElement|null)?.closest('a[href]') as HTMLAnchorElement|null;if(a&&linkOficialValido(a.href)){e.preventDefault();void abrirFonteInterna(a.href).catch(er=>setAviso(String(er)))}};
-    document.addEventListener('click',handler);return()=>document.removeEventListener('click',handler)},[]);
+  const abrirLeitor=useCallback((url:string,title='Estudo pessoal',partId?:string,category?:string)=>{
+    if(!linkOficialValido(url)){setAviso('Informe um link oficial válido.');return;}
+    setReaderSession({id:crypto.randomUUID(),url,title,week:semana.chave,partId,category});
+    setReaderShared(null);
+    if(tela!=='leitor')irPara('leitor');
+  },[semana.chave,tela,irPara]);
+  const abrirProgramacao=()=>abrirLeitor(urlProgramacaoOficial(semana.chave),'Programação da reunião');
+  const abrirEstudoLeitor=()=>{const artigo=semana.fimSemana.find(p=>p.id==='estudo-sentinela');abrirLeitor(artigo?.fonteUrl||urlProgramacaoOficial(semana.chave),artigo?.titulo||'Estudo de A Sentinela',artigo?.id,'Comentários de A Sentinela')};
+  // Todos os links oficiais das telas pessoais abrem a estação de estudo.
+  useEffect(()=>{const handler=(e:MouseEvent)=>{if(e.defaultPrevented)return;const a=(e.target as HTMLElement|null)?.closest('a[href]') as HTMLAnchorElement|null;if(a&&linkOficialValido(a.href)){e.preventDefault();abrirLeitor(a.href,a.textContent?.trim()||'Estudo pessoal')}};
+    document.addEventListener('click',handler);return()=>document.removeEventListener('click',handler)},[abrirLeitor]);
 
   // Estilo aprendido localmente (item 6) entra nos pedidos.
   const estilo = useMemo(
@@ -290,29 +303,7 @@ export default function App() {
     [salvos,semana.chave],
   );
 
-  const abrirGeradorDaParte = (parte: Parte) => {
-    if (parte.modo === 'joias') {
-      setRascunho({
-        modo: 'joias',
-        tema: semana.joiasPerguntas[0] ?? '',
-        link: '',
-        contexto: parte.contexto,
-        titulo: parte.titulo,
-        parteId: parte.id,
-      });
-      irPara('joias');
-      return;
-    }
-    setRascunho({
-      modo: 'comentario',
-      tema: '',
-      link: '',
-      contexto: parte.contexto,
-      titulo: parte.titulo,
-      parteId: parte.id,
-    });
-    irPara('gerar');
-  };
+  const abrirGeradorDaParte=(parte:Parte)=>abrirLeitor(parte.fonteUrl||urlProgramacaoOficial(semana.chave),parte.titulo,parte.id,parte.modo==='joias'?'Joias espirituais':parte.id==='estudo-sentinela'?'Comentários de A Sentinela':'Comentários');
 
   const gerar = async (
     pedido: PedidoGerar,
@@ -371,6 +362,19 @@ export default function App() {
   const salvarPesquisa=(r:StudyResult,categoria:string)=>{
     const novo:Salvo={id:crypto.randomUUID(),criadoEm:new Date().toISOString(),semanaChave:semana.chave,titulo:r.title,modo:'comentario',categoria,resultado:{versoes:{profunda:r.comment,curta:r.comment,natural:r.comment},base:{fontes:r.references.map(x=>({titulo:x.reference,url:x.sourceUrl})),textos:[],pontos:r.sections.map(s=>s.title+': '+s.text)},detalhes:[],avisoFontes:r.limitations.join(' '),modelo:'IA',conferencia:{estado:'so-material',rotulo:'Sugestão de IA; consulte as fontes originais',alertas:[]}},jaComentei:false};
     setSalvos(old=>[novo,...old]);setAviso('Salvo na biblioteca.');
+  };
+
+  const salvarDoLeitor=({draft,noteOnly}:ReaderSave):boolean=>{
+    const recordId='leitor-'+draft.id+(noteOnly?'-nota':'-comentario');
+    const anterior=salvos.find(s=>s.id===recordId);
+    const r=draft.result;const text=noteOnly?draft.notes:r?.comment||'';
+    if(!text.trim())return false;
+    const novo:Salvo={id:recordId,criadoEm:anterior?.criadoEm||new Date().toISOString(),modificadoEm:new Date().toISOString(),
+      semanaChave:draft.week,parteId:noteOnly?undefined:draft.partId,titulo:(noteOnly?'Nota — ':'')+(draft.reference||draft.question||draft.title),
+      referencia:draft.reference||draft.question,modo:'comentario',categoria:noteOnly?'Anotações pessoais':draft.category,favorito:anterior?.favorito,etiquetas:anterior?.etiquetas,
+      resultado:{versoes:{profunda:text,natural:text,curta:text},base:{fontes:[{titulo:draft.reference||draft.title,url:draft.url}],textos:[],pontos:noteOnly?[]:r?.sections.map(x=>x.title+': '+x.text)||[]},detalhes:[],avisoFontes:noteOnly?'Anotação pessoal.':r?.limitations.join(' ')||'',modelo:noteOnly?'manual':'IA',conferencia:noteOnly?undefined:{estado:'so-material',rotulo:'Sugestão de IA; confira a fonte original',alertas:[]}},
+      jaComentei:anterior?.jaComentei||false,estadoReuniao:noteOnly?undefined:anterior?.estadoReuniao||'preparado'};
+    const lista=[novo,...salvos.filter(s=>s.id!==recordId)];try{gravarSalvos(lista);setSalvos(lista);return true}catch{return false}
   };
 
   const salvarResultado = () => {
@@ -800,7 +804,7 @@ export default function App() {
 
         {tela==='inicio'&&<HomePanel weekLabel={semana.periodo} meetingLabel={semana.datas||'Reuniões da semana'} confirmed={!!semana.confirmada} progress={partesComentaveis.length?100*partesComentaveis.filter(p=>preparados.has(p.id)||preparacao?.semanaChave===semana.chave&&preparacao.itens.some(i=>i.parteId===p.id&&i.estado==='pronto')).length/partesComentaveis.length:0} onReadOfficial={abrirProgramacao} onPrepare={()=>{setEditaSemana(!semana.confirmada);irPara('semana')}} onResume={()=>irPara('salvos')} shortcuts={[
           {id:'joias',title:'Joias espirituais',icon:Gem,onClick:()=>irPara('joias')},
-          {id:'estudo',title:'Estudo de A Sentinela',icon:BookOpen,onClick:()=>irPara('estudo')},
+          {id:'estudo',title:'Estudo de A Sentinela',icon:BookOpen,onClick:abrirEstudoLeitor},
           {id:'gerar',title:'Criar comentário',icon:MessageSquareText,onClick:()=>{setRascunho(RASCUNHO_VAZIO);irPara('gerar')}},
           {id:'assistente',title:'Assistente de estudo',icon:Sparkles,onClick:()=>irPara('assistente')}
         ]} recent={salvos.slice(0,4).map(s=>({id:s.id,title:s.titulo,description:s.categoria||'Comentário salvo',icon:Bookmark,onClick:()=>abrirSalvo(s)}))}/>}
@@ -821,7 +825,8 @@ export default function App() {
         ]}/><div className="mt-4"><ThemeSelector/></div></>}
         {tela === 'semana' && (<>
           <h1 className="text-2xl font-semibold mb-4">Preparação da Reunião</h1>
-          <button className="mb-3 rounded-xl bg-roxo-soft text-roxo p-3 w-full" onClick={abrirProgramacao}>Ver programação oficial dentro do app</button>
+          <button className="mb-3 rounded-xl bg-roxo-soft text-roxo p-3 w-full" onClick={abrirProgramacao}>Ler e preparar a programação oficial</button>
+          <button className="mb-3 rounded-xl bg-roxo-soft text-roxo p-3 w-full" onClick={()=>irPara('estudo')}>Organização manual dos parágrafos de A Sentinela</button>
           <button className="mb-3 rounded-xl bg-roxo-soft text-roxo p-3 w-full" onClick={()=>setEditaSemana(v=>!v)}>{editaSemana?'Fechar cadastro':'Cadastrar/editar programação'}</button>
           {editaSemana&&<MeetingEditor key={semana.chave} semana={semana} onSave={s=>{setSemana(s);setAviso('Programação salva');}}/>}
           <TelaSemana
@@ -833,7 +838,7 @@ export default function App() {
             aoAtualizarSemana={() => void carregarSemana(deslocamento)}
             preparados={preparados}
             aoAbrirParte={abrirGeradorDaParte}
-            aoAbrirEstudo={() => irPara('estudo')}
+            aoAbrirEstudo={abrirEstudoLeitor}
             aoModoReuniao={() => irPara('reuniao')}
             aoPrepararTudo={() => irPara('preparar')}
             totalSalvos={salvos.filter(s=>s.semanaChave===semana.chave).length}
@@ -967,7 +972,7 @@ export default function App() {
         )}
 
         {tela === 'estudo' && (<>
-          <button className="w-full mb-3 rounded-xl bg-roxo-soft text-roxo p-3" onClick={()=>{const artigo=semana.fimSemana.find(p=>p.id==='estudo-sentinela');void abrirFonteInterna(artigo?.fonteUrl||urlProgramacaoOficial(semana.chave)).catch(e=>setAviso(String(e)))}}>Ler A Sentinela na fonte oficial dentro do app</button>
+          <button className="w-full mb-3 rounded-xl bg-roxo-soft text-roxo p-3" onClick={abrirEstudoLeitor}>Ler A Sentinela na fonte oficial dentro do app</button>
           <TelaEstudo
             semana={semana}
             salvos={salvos}
@@ -1014,7 +1019,8 @@ export default function App() {
         )}
       </main>
 
-      <UpdatePrompt />
+      {tela==='leitor'&&readerSession&&<ReadingPreparation key={readerSession.id} session={readerSession} chaves={chaves} parts={readerSession.week===semana.chave?[...semana.meioSemana,...semana.fimSemana]:[]} onClose={voltar} onSave={salvarDoLeitor} shared={readerShared} onSettings={()=>irPara('ajustes')}/>}
+      {tela!=='leitor'&&<UpdatePrompt />}
 
       <BottomNavigation active={tela==='inicio'?'inicio':(['semana','preparar','estudo','reuniao'].includes(tela)?'preparar':(['salvos','discursos','voz'].includes(tela)?'biblioteca':(['perfil','ajustes','estilo'].includes(tela)?'perfil':'pesquisar')))} onNavigate={(area:PremiumArea)=>{if(gerando||preparando){setAviso('Aguarde a geração atual ou pause a preparação.');return;}setHistorico([]);setTela(area==='preparar'?'semana':area==='biblioteca'?'salvos':area);window.scrollTo(0,0)}}/>
 

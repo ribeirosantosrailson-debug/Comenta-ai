@@ -1,4 +1,4 @@
-# Comenta Aí 1.3.1 — Preparação e estudo pessoal
+# Comenta Aí 1.3.2 — Preparação e estudo pessoal
 
 Aplicativo independente para Android (React, TypeScript, Capacitor) que ajuda a preparar comentários, estudos e reuniões das Testemunhas de Jeová. Não é publicação ou aplicativo oficial da organização.
 
@@ -8,8 +8,8 @@ Aplicativo independente para Android (React, TypeScript, Capacitor) que ajuda a 
 - Programação oficial ao vivo pela semana ISO; metadados de 21–27/12/2026 e 28/12/2026–03/01/2027 conferidos, complementos pessoais cadastrados pelo usuário; progresso separado por semana, incluindo rascunhos e histórico.
 - Estilo de comentários e avaliações locais; pesquisa em três níveis com base separada do comentário.
 - Explorador de joias, biblioteca pessoal, modo reunião offline, assistente de estudo, laboratório de discursos, treino de voz, conexões bíblicas e análise de imagens.
-- Integração Android por compartilhamento de texto e links oficiais do JW Library; leitor nativo isolado da Biblioteca On-line, navegação HTTPS apenas nos sites oficiais, e abertura direta do JW Library quando solicitada.
-- Geração com provedores existentes Gemini/OpenRouter. Sem chave inclusa. Android usa cofre baseado no Keystore; web usa AES-GCM com chave WebCrypto não exportável em IndexedDB.
+- Integração Android por compartilhamento de texto e links oficiais do JW Library; leitor nativo isolado da Biblioteca On-line integrado à mesma tela do painel de preparação, navegação HTTPS apenas nos sites oficiais, e abertura direta do JW Library quando solicitada.
+- Geração com provedores existentes Gemini/OpenRouter. Rascunhos de leitura e preparação por referência, anotações pessoais e comentários em três níveis, mantendo a publicação visível. Sem chave inclusa. Android usa cofre baseado no Keystore; web usa AES-GCM com chave WebCrypto não exportável em IndexedDB.
 
 ## Fontes, privacidade e limites
 

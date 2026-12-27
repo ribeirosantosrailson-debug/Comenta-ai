@@ -48,3 +48,9 @@ test('backup não exporta chave e recusa extras internos malformados',()=>{
  assert.throws(()=>importarBackup(corrupted),/Backup inválido/);
  const backup=importarBackup(raw);restaurarBackupDados(backup);assert.deepEqual(JSON.parse(localStorage.getItem('comenta-ai-salvos-v1')),[]);
 });
+
+test('rascunhos de leitura exportam apenas dados pessoais e recusam campo de trecho bruto',()=>{
+ const d={id:'r',week:'2026-52',url:'https://wol.jw.org/pt/wol/meetings/r5/lp-t/2026/52',title:'Teste',reference:'Ref',question:'Pergunta',notes:'Nota pessoal',category:'Comentários',style:'Natural',seconds:30,updatedAt:'2026-12-27T15:00:00Z'};
+ const good=JSON.stringify({app:'comenta-ai',versao:1,salvos:[],extras:{'comenta-ai-leitor-preparacao-v1':[d]}});assert.equal(importarBackup(good).extras['comenta-ai-leitor-preparacao-v1'].length,1);
+ const bad=JSON.stringify({app:'comenta-ai',versao:1,salvos:[],extras:{'comenta-ai-leitor-preparacao-v1':[{...d,excerpt:'trecho cru'}]}});assert.throws(()=>importarBackup(bad),/Backup inválido/);
+});
